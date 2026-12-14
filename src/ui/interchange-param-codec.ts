@@ -15,7 +15,9 @@
  * the infinity cube, so every link made before there was a choice still
  * opens the maze it named. The fewest stations and folds are the object's:
  * a maze of the star cube has to walk in its star and its cube, which takes
- * three folds and three stations at the least.
+ * three folds and three stations at the least. So is the most folds a number
+ * of stations allows (`InterchangeObject.mostFolds`): three, with the star
+ * cube's three stations.
  */
 
 import { DEFAULT_PRESET_ID, resolvePreset } from '../render/scene-presets.ts';
@@ -43,9 +45,10 @@ export interface InterchangeParams {
 }
 
 /**
- * The ceilings, which are the same for every object. The floors are each
- * object's (`InterchangeObject.minStations`, `minFolds`): one station on the
- * way and one off it, and one fold, on the infinity cube.
+ * The ceilings, which are the same for every object but for the folds a few
+ * stations allow (`foldCeiling`). The floors are each object's
+ * (`InterchangeObject.minStations`, `minFolds`): one station on the way and
+ * one off it, and one fold, on the infinity cube.
  */
 export const INTERCHANGE_LIMITS = {
   maxSeed: 999999,
@@ -71,6 +74,11 @@ export const DEFAULT_INTERCHANGE_PARAMS: InterchangeParams = {
   style: DEFAULT_PRESET_ID,
 };
 
+/** The most folds the folds slider offers for the object with that many stations. */
+export function foldCeiling(object: InterchangeObject, stations: number): number {
+  return Math.min(INTERCHANGE_LIMITS.maxFolds, object.mostFolds(stations));
+}
+
 /** The nearest ruling the object offers: a link cannot ask for one it has not. */
 export function nearestRuling(object: InterchangeObject, cells: number): number {
   const rulings = object.rulings;
@@ -79,14 +87,15 @@ export function nearestRuling(object: InterchangeObject, cells: number): number 
 }
 
 export function clampInterchangeParams(p: InterchangeParams): InterchangeParams {
-  const { maxStations, maxFolds, maxSeed } = INTERCHANGE_LIMITS;
+  const { maxStations, maxSeed } = INTERCHANGE_LIMITS;
   // A link that names an object this page does not have opens the default.
   const object = interchangeObject(p.object);
+  const stations = clamp(Math.round(p.stations), object.minStations, maxStations);
   return {
     object: object.id,
     cells: nearestRuling(object, Math.round(p.cells)),
-    stations: clamp(Math.round(p.stations), object.minStations, maxStations),
-    folds: clamp(Math.round(p.folds), object.minFolds, maxFolds),
+    stations,
+    folds: clamp(Math.round(p.folds), object.minFolds, foldCeiling(object, stations)),
     seed: clamp(Math.round(p.seed), 0, maxSeed),
     // Only the floor is known here; how many shapes there are is the object's to say.
     pose: Math.max(0, Math.round(p.pose) || 0),

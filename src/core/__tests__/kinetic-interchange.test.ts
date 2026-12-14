@@ -200,6 +200,40 @@ describe('the star cube as an interchange maze', () => {
     expect(new Set(group.map(find)).size).toBe(2);
   });
 
+  it('folds three times on three stations and no more, as the panel offers', () => {
+    // Two stations on the way, one off it. The star is folded out of only on
+    // a triangle and the cube into only on a square, so no one station joins
+    // them; and on the ring of six they are opposite, with every shape on a
+    // shortest way between: three folds, whatever shape is walked in between.
+    const { world, labels } = star2;
+    const lines = labels.length;
+    const apart = Array.from({ length: lines }, (_, from) => {
+      const d = new Array<number>(lines).fill(Infinity);
+      d[from] = 0;
+      const queue = [from];
+      for (let i = 0; i < queue.length; i++) {
+        for (const [a, b] of world.transfers) {
+          const at = queue[i]!;
+          const other = a === at ? b : b === at ? a : -1;
+          if (other >= 0 && d[other] === Infinity) {
+            d[other] = d[at]! + 1;
+            queue.push(other);
+          }
+        }
+      }
+      return d;
+    });
+    const star = labels.indexOf('Star');
+    const cube = labels.indexOf('Cube');
+    expect(apart[star]![cube]).toBe(3);
+    for (let line = 0; line < lines; line++) expect(apart[star]![line]! + apart[line]![cube]!).toBe(3);
+    for (let cell = 0; cell < world.surface.cellCount; cell++) {
+      expect(world.visible[star]![cell] === 1 && world.visible[cube]![cell] === 1).toBe(false);
+    }
+    expect(object.mostFolds(3)).toBe(3);
+    expect(object.mostFolds(4)).toBeGreaterThanOrEqual(5);
+  });
+
   it('keeps a mark on show all the way through a hook', () => {
     const { mech, world, distances } = star2;
     const surface = world.surface;

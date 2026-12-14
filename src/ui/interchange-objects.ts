@@ -63,6 +63,13 @@ export interface InterchangeObject {
   readonly minStations: number;
   readonly minFolds: number;
   /**
+   * The most folds a maze of it can make with that many stations, where that
+   * is fewer than the slider's own ceiling. Never lowered for an object whose
+   * patterns have been printed with a link: a link is brought within it, and
+   * would open another maze.
+   */
+  mostFolds(stations: number): number;
+  /**
    * The most folds a maze is found with at once at every ruling, for a
    * shuffle to pick up to: the far end of the slider is for one who asks.
    */
@@ -93,6 +100,7 @@ export const INTERCHANGE_OBJECTS: readonly InterchangeObject[] = [
     rulings: cubeRingRulings(INFINITY_CUBE),
     minStations: 2,
     minFolds: 1,
+    mostFolds: () => Infinity,
     quickFolds: 3,
     mustWalk: [],
     sparing: false,
@@ -108,9 +116,12 @@ export const INTERCHANGE_OBJECTS: readonly InterchangeObject[] = [
     rulings: halfCubeRingRulings(STAR_CUBE).filter(cells => cells <= STAR_CUBE_MAX_CELLS),
     minStations: 3,
     minFolds: 3,
-    // Four and five are found too, but not with three stations, which a
-    // shuffle draws as often as any: two of them on the way, and the star and
-    // the cube opposite on the ring of six, is three folds whatever is between.
+    // Three stations are two on the way and one off it, and the star and the
+    // cube are opposite on the ring of six: three folds apart whatever shape
+    // the way walks in between, so three is all there can be (user's
+    // decision, 2026-12-14: not offered).
+    mostFolds: stations => (stations <= 3 ? 3 : Infinity),
+    // Four and five are found too, from four stations up.
     quickFolds: 3,
     mustWalk: ['Star', 'Cube'],
     sparing: true,

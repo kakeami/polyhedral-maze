@@ -12,14 +12,15 @@
  * is a slider with its value in the label, a named choice is a select, the
  * seed is a field, and Seed and Style come last. The object is a select at
  * the top with a line of counts under it, as on the folding page, and the
- * floors of the two sliders are the object's.
+ * floors of the two sliders are the object's, as is the most folds a number
+ * of stations allows.
  */
 
 import { SCENE_PRESETS } from '../render/scene-presets.ts';
 import type { PresetId } from '../render/scene-presets.ts';
 import { pageSwitchHTML, sourceLinkHTML } from './page-nav.ts';
 import { byId, esc, showToast } from './panel.ts';
-import { INTERCHANGE_LIMITS } from './interchange-param-codec.ts';
+import { INTERCHANGE_LIMITS, foldCeiling } from './interchange-param-codec.ts';
 import type { InterchangeParams } from './interchange-param-codec.ts';
 import { interchangeObject } from './interchange-objects.ts';
 import type { InterchangeObject } from './interchange-objects.ts';
@@ -46,8 +47,11 @@ export interface InterchangeControlsContext {
   setObjects(objects: readonly InterchangeObject[], current: string): void;
   /** Follows a shuffle that picked a different object. */
   setObject(id: string): void;
-  /** The fewest stations and folds the object can be asked for. */
-  setFloors(minStations: number, minFolds: number): void;
+  /**
+   * The fewest stations and folds the object can be asked for, and the most
+   * folds the stations asked for allow.
+   */
+  setBounds(minStations: number, minFolds: number, maxFolds: number): void;
   /** What the export button says: the pieces the object is made of. */
   setExportLabel(label: string): void;
   setRulings(rulings: readonly number[], current: number): void;
@@ -182,9 +186,10 @@ export function createInterchangeControls(
       objectSelect.value = id;
       objectNote.textContent = blurbOf(id);
     },
-    setFloors(minStations, minFolds) {
+    setBounds(minStations, minFolds, maxFolds) {
       stationsSlider.min = String(minStations);
       foldsSlider.min = String(minFolds);
+      foldsSlider.max = String(maxFolds);
     },
     setExportLabel(label) {
       exportLabel = label;
@@ -302,8 +307,10 @@ const BLURB =
   'into another shape and walk on. There is exactly one way from start to goal.';
 
 function buildHTML(p: InterchangeParams): string {
-  const { maxStations, maxFolds, maxSeed } = INTERCHANGE_LIMITS;
-  const { minStations, minFolds } = interchangeObject(p.object);
+  const { maxStations, maxSeed } = INTERCHANGE_LIMITS;
+  const object = interchangeObject(p.object);
+  const { minStations, minFolds } = object;
+  const maxFolds = foldCeiling(object, p.stations);
   const styleOptions = SCENE_PRESETS.map(style =>
     `<option value="${esc(style.id)}"${style.id === p.style ? ' selected' : ''}>` +
     `${esc(style.label)}</option>`).join('');

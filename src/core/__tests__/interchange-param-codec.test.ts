@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   DEFAULT_INTERCHANGE_PARAMS, INTERCHANGE_LIMITS, clampInterchangeParams,
-  decodeInterchangeParams, encodeInterchangeMaze, encodeInterchangeParams, nearestRuling,
+  decodeInterchangeParams, encodeInterchangeMaze, encodeInterchangeParams, foldCeiling, nearestRuling,
 } from '../../ui/interchange-param-codec.ts';
 import { DEFAULT_INTERCHANGE_OBJECT, interchangeObject } from '../../ui/interchange-objects.ts';
 
@@ -74,6 +74,19 @@ describe('which object', () => {
     expect(opened.folds).toBe(star.minFolds);
     // The default folds are below its floor, so a bare link says how many.
     expect(decodeInterchangeParams('?object=star-cube').folds).toBe(star.minFolds);
+  });
+
+  it('offers no more folds than three stations allow on the star cube, and leaves the infinity cube as it was', () => {
+    const { maxFolds } = INTERCHANGE_LIMITS;
+    expect(foldCeiling(star, 3)).toBe(3);
+    expect(foldCeiling(star, 4)).toBe(maxFolds);
+    expect(decodeInterchangeParams('?object=star-cube&stations=3&folds=5').folds).toBe(3);
+    expect(decodeInterchangeParams('?object=star-cube&stations=4&folds=5').folds).toBe(5);
+    // A printed link names its maze by what it asked for: nothing of it is lowered.
+    for (let stations = infinity.minStations; stations <= INTERCHANGE_LIMITS.maxStations; stations++) {
+      expect(foldCeiling(infinity, stations)).toBe(maxFolds);
+    }
+    expect(decodeInterchangeParams('?stations=2&folds=5').folds).toBe(5);
   });
 });
 

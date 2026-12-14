@@ -44,7 +44,7 @@ import {
 import type { InterchangeMechanism, InterchangeObject } from './interchange-objects.ts';
 import {
   clampInterchangeParams, decodeInterchangeParams, encodeInterchangeMaze, encodeInterchangeParams,
-  randomSeed,
+  foldCeiling, randomSeed,
 } from './interchange-param-codec.ts';
 import type { InterchangeParams } from './interchange-param-codec.ts';
 
@@ -117,7 +117,7 @@ export function initInterchangeApp(viewportEl: HTMLElement, controlsEl: HTMLElem
   /** The panel brought round to the object: its rulings, its floors, its button. */
   function showObject() {
     controls.setObject(object.id);
-    controls.setFloors(object.minStations, object.minFolds);
+    controls.setBounds(object.minStations, object.minFolds, foldCeiling(object, stations));
     controls.setRulings(object.rulings, cells);
     controls.setStations(stations);
     controls.setFolds(folds);
@@ -270,6 +270,10 @@ export function initInterchangeApp(viewportEl: HTMLElement, controlsEl: HTMLElem
   controls.onStations(next => {
     if (next === stations) return;
     stations = next;
+    // Fewer stations may allow fewer folds: the slider is brought within them.
+    folds = Math.min(folds, foldCeiling(object, stations));
+    controls.setBounds(object.minStations, object.minFolds, foldCeiling(object, stations));
+    controls.setFolds(folds);
     rebuild(true);
   });
 
@@ -298,6 +302,7 @@ export function initInterchangeApp(viewportEl: HTMLElement, controlsEl: HTMLElem
     // sliders are for a visitor who asks, not for a shuffle.
     stations = object.minStations + Math.floor(Math.random() * 6);
     folds = object.minFolds + Math.floor(Math.random() * (object.quickFolds - object.minFolds + 1));
+    folds = Math.min(folds, foldCeiling(object, stations));
     seed = randomSeed();
     const style = SCENE_PRESETS[Math.floor(Math.random() * SCENE_PRESETS.length)];
     if (style) {
