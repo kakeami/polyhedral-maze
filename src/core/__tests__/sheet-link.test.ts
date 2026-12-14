@@ -10,7 +10,7 @@
  * question about how wide a line of notes prints, so the words are measured
  * with the face they are set in.
  *
- * All seven patterns are asked, since each lays out its own first sheet.
+ * All eight patterns are asked, since each lays out its own first sheet.
  */
 import { describe, it, expect } from 'vitest';
 import QRCode from 'qrcode';
@@ -31,14 +31,17 @@ import { createHalfCubeRing, STAR_CUBE } from '../kinetic/mechanisms/half-cube-r
 import { halfCubeRingDesign } from '../kinetic/mechanisms/half-cube-ring-designs.ts';
 import { createHexRing } from '../kinetic/mechanisms/honeycomb-ring-objects.ts';
 import { buildInterchangeWorld, findInterchangeMaze } from '../kinetic/interchange.ts';
-import { walkedStates } from '../../ui/interchange-objects.ts';
+import { interchangeObject, mustWalkLines, walkedStates } from '../../ui/interchange-objects.ts';
+import type { HalfCubeRingMechanism } from '../kinetic/mechanisms/half-cube-ring.ts';
 import { buildStackSheets } from '../../render/stack-sheet-model.ts';
 import { buildPairSheets } from '../../render/pair-sheet-model.ts';
 import { buildGyrationSheets } from '../../render/gyration-sheet-model.ts';
 import { buildFoldSheets } from '../../render/fold-sheet-model.ts';
 import { buildHalfCubeSheets } from '../../render/half-cube-sheet-model.ts';
 import { buildHoneycombSheets } from '../../render/honeycomb-sheet-model.ts';
-import { buildInterchangeSheets } from '../../render/interchange-sheet-model.ts';
+import {
+  buildInterchangeHalfCubeSheets, buildInterchangeSheets,
+} from '../../render/interchange-sheet-model.ts';
 import { linkModules, sheetLink } from '../../render/sheet-link.ts';
 import { A4_SHEET, SHEET_LINK_STYLE } from '../../render/kinetic-sheet-constants.ts';
 import type { PageItem } from '../../render/face-page-model.ts';
@@ -200,6 +203,18 @@ function interchange(cells: number, stations: number, folds: number, seed: numbe
   return url => buildInterchangeSheets(mech, world, maze, { url });
 }
 
+function interchangeOnStars(cells: number, stations: number, folds: number, seed: number): Build {
+  const object = interchangeObject('star-cube');
+  const mech = object.create(cells) as HalfCubeRingMechanism;
+  const surface = buildSurface(mech, { maxStates: mech.states.length });
+  const world = buildInterchangeWorld(surface, walkedStates(mech), poseDistances(mech.foldGraph()));
+  const mustWalk = mustWalkLines(object, mech);
+  const { maze } = findInterchangeMaze(world, { stations, folds, seed, mustWalk });
+  return url => buildInterchangeHalfCubeSheets(mech, world, maze, {
+    url, symbols: object.symbols, mustWalk: object.mustWalk,
+  });
+}
+
 const PATTERNS: [string, () => Build][] = [
   ['the rings on a dowel', stack],
   ['the glued pair', () => pair('j3', 6, 3)],
@@ -212,6 +227,7 @@ const PATTERNS: [string, () => Build][] = [
   ['the ring of prisms', prisms],
   ['the interchange maze', () => interchange(3, 5, 2, 42)],
   ['the interchange maze with every symbol in its key', () => interchange(6, 12, 3, 7)],
+  ['the interchange maze on the star cube, every symbol in its key', () => interchangeOnStars(5, 12, 3, 42)],
 ];
 
 const MM_TO_PT = 72 / 25.4;

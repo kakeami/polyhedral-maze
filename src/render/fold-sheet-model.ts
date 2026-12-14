@@ -749,7 +749,7 @@ function paintFace(items: PageItem[], p: FacePaint): void {
 }
 
 /** How heavy a symbol is drawn on a cell that size: in proportion, within what prints. */
-function glyphWidth(cellMm: number): number {
+export function glyphWidth(cellMm: number): number {
   return Math.min(S.glyphMaxWidth, Math.max(S.glyphMinWidth, cellMm * S.glyphWidthPerCell));
 }
 
@@ -982,7 +982,7 @@ function assemblySheet(
  * no diamond — and because the row is then the cubes' own marks, stroke for
  * stroke, which is what it is there to show.
  */
-function symbolKey(
+export function symbolKey(
   key: NonNullable<CubeRingNotes['key']>,
   at: Vec2,
 ): PageItem[] {
@@ -1271,7 +1271,7 @@ function shapesSentence(mech: CubeRingMechanism, perfect: number): string {
 }
 
 /** "The ring shuts into ten shapes: four planks, two cubes and four hooks." */
-export function shapesClause(mech: CubeRingMechanism): string {
+export function shapesClause(mech: { readonly poses: readonly { readonly label: string }[] }): string {
   return `The ring shuts into ${countWord(mech.poses.length)} shapes: `
     + `${shapeKinds(mech.poses.map(pose => pose.label))}.`;
 }

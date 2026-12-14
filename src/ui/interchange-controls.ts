@@ -48,11 +48,8 @@ export interface InterchangeControlsContext {
   setObject(id: string): void;
   /** The fewest stations and folds the object can be asked for. */
   setFloors(minStations: number, minFolds: number): void;
-  /**
-   * Whether the object has a pattern, and what the button says. A button that
-   * fails when pressed is worse than one that says why it is not there.
-   */
-  setExport(state: { enabled: boolean; label: string }): void;
+  /** What the export button says: the pieces the object is made of. */
+  setExportLabel(label: string): void;
   setRulings(rulings: readonly number[], current: number): void;
   setStations(stations: number): void;
   setFolds(folds: number): void;
@@ -121,11 +118,10 @@ export function createInterchangeControls(
   /** Looking for a maze, and drawing the pattern of one: either keeps the button shut. */
   let searching = false;
   let exporting = false;
-  let exportState = { enabled: true, label: EXPORT_LABEL };
+  let exportLabel = EXPORT_LABEL;
   const showExport = () => {
-    exportBtn.textContent = exporting ? 'Exporting...' : exportState.label;
-    exportBtn.disabled = !exportState.enabled || searching || exporting;
-    exportBtn.title = exportState.enabled ? '' : 'This object has no printed pattern yet';
+    exportBtn.textContent = exporting ? 'Exporting...' : exportLabel;
+    exportBtn.disabled = searching || exporting;
   };
   const blurbOf = (id: string) => objects.find(object => object.id === id)?.blurb ?? '';
 
@@ -190,8 +186,8 @@ export function createInterchangeControls(
       stationsSlider.min = String(minStations);
       foldsSlider.min = String(minFolds);
     },
-    setExport(state) {
-      exportState = { ...state };
+    setExportLabel(label) {
+      exportLabel = label;
       showExport();
     },
     setRulings(next, current) {

@@ -18,6 +18,14 @@
  * them, since no pair of cells on this object is on show one at a time
  * (`pickPrintedEnds`).
  *
+ * **Two mazes are printed from here**, as from the cube sheets: the folding
+ * maze (`buildHalfCubeSheets`, perfect in every shape, each mark on two
+ * cells) and the interchange maze (`interchange-sheet-model.ts`, one S, one
+ * G and a symbol on every station). The pieces, the tape and the drawing of
+ * the ring are the object's and the same for both
+ * (`buildHalfCubeRingSheets`); what is printed beside the walls and what the
+ * notes say of the maze are the caller's.
+ *
  * And the notes sheet draws the whole ring, as the cube sheets do: laid out
  * flat as the plank it is defined in, from above and from below and from any
  * side a hinge stands on, with the real maze on every piece, the pieces
@@ -42,34 +50,55 @@ import { halfCubeFaces } from '../core/kinetic/mechanisms/half-cube-ring.ts';
 import type { TapeSeam } from '../core/kinetic/mechanisms/cube-ring.ts';
 import type { KineticState } from '../core/kinetic/types.ts';
 import { IDENTITY, applyPlacement } from '../core/kinetic/types.ts';
-import { dot, mean, norm, sub } from '../core/vec3.ts';
+import { cross, dot, mean, norm, sub } from '../core/vec3.ts';
 import type { PageItem } from './face-page-model.ts';
 import { buildEdgeIndex } from './edge-index.ts';
 import { drawPieceNet } from './piece-net-model.ts';
+import type { PieceLayout } from './piece-net-model.ts';
 import { bestLayout, hingesByPiece, sameVec, tapeLabels } from './ring-piece-sheet.ts';
 import type { Hinge } from './ring-piece-sheet.ts';
 import { SheetFlow, fitCellMm, wrapped } from './kinetic-sheet-parts.ts';
 import { A4_SHEET, STACK_SHEET_DEFAULTS as D, STACK_SHEET_STYLE as S } from './kinetic-sheet-constants.ts';
 import type { SheetBox } from './kinetic-sheet-constants.ts';
 import { FOLD_SHEET_STYLE as F } from './fold-sheet-constants.ts';
-import { lyingFlat, packDiagrams } from './fold-sheet-model.ts';
+import { glyphWidth, lyingFlat, packDiagrams, symbolKey } from './fold-sheet-model.ts';
+import type { CubeMarks, CubeRingNotes } from './fold-sheet-model.ts';
 
-export interface HalfCubeSheetOptions {
+export interface HalfCubeRingSheetOptions {
   cellMm?: number;
   tabMm?: number;
   gapMm?: number;
   sheet?: SheetBox;
-  title?: string;
   /**
    * Where this maze is on the web. Given, the first sheet carries it as a QR
    * code beside the notes (`sheet-link.ts`); left out, nothing is drawn.
    */
   url?: string;
+}
+
+export interface HalfCubeSheetOptions extends HalfCubeRingSheetOptions {
+  title?: string;
   /** Where the markers are printed; found from the design when not given. */
   ends?: PrintedEnds;
 }
 
-export interface HalfCubeSheetPlan {
+/**
+ * What the first sheet says that the maze decides and the object does not.
+ *
+ * How a piece is cut, folded and taped is the object's and is said whatever
+ * maze is on it; this is the rest.
+ */
+export interface HalfCubeRingNotes {
+  readonly title: string;
+  /** How the maze is read, after how the ring is made: lines, broken to the sheet. */
+  readonly play: readonly string[];
+  /** A heading, then a line for each of these shapes saying what it has on show. */
+  readonly shapes: { readonly label: string; readonly states: readonly number[] };
+  /** A row under the notes: a few words, then the symbols as they are on the pieces. */
+  readonly key?: CubeRingNotes['key'];
+}
+
+export interface HalfCubeRingSheetPlan {
   readonly sheets: { items: PageItem[] }[];
   readonly cellMm: number;
   /** One edge of a cube, printed: the side of a square. */
@@ -78,8 +107,6 @@ export interface HalfCubeSheetPlan {
   readonly hingesOffBoundary: number;
   /** Creases folded along a groove — the other way from the rest. */
   readonly grooveFolds: number;
-  readonly perfectStates: number;
-  readonly stateCount: number;
   /**
    * The views of the ring drawn on the notes sheet: how many pieces each
    * shows, and the area its faces cover in squares — the same number when no
@@ -88,6 +115,18 @@ export interface HalfCubeSheetPlan {
   readonly views: readonly { label: string; pieces: number; area: number; squares: number }[];
   /** Hinges drawn on those views, as a bar or a dot: every one of them. */
   readonly hingesDrawn: number;
+}
+
+export interface HalfCubeSheetPlan extends HalfCubeRingSheetPlan {
+  readonly perfectStates: number;
+  readonly stateCount: number;
+}
+
+/** The printing, as the painters ask about it: by cell. */
+interface Printed {
+  readonly start: readonly number[];
+  readonly goal: readonly number[];
+  readonly glyphs: ReadonlyMap<number, readonly Vec3[]>;
 }
 
 /** The two vertices faces `a` and `b` share, if they share an edge. */
@@ -107,12 +146,64 @@ function isTaped(a: Face, b: Face, hinges: readonly Hinge[]): boolean {
     shared.some(v => sameVec(v, edge[0])) && shared.some(v => sameVec(v, edge[1])));
 }
 
+/**
+ * The folding maze on the ring of half cubes: perfect in every shape, and
+ * each mark printed twice, since no two cells of this object take turns on
+ * show (`pickPrintedEnds`).
+ */
 export function buildHalfCubeSheets(
   mech: HalfCubeRingMechanism,
   surface: KineticSurface,
   design: KineticDesign,
   options: HalfCubeSheetOptions = {},
 ): HalfCubeSheetPlan {
+  const rate = treeRate(surface, design);
+  const ends = options.ends ?? pickPrintedEnds(surface, design);
+  const plan = buildHalfCubeRingSheets(mech, surface, design, { start: ends.start, goal: ends.goal }, {
+    title: options.title ?? `Folding maze — ${mech.object.label.toLowerCase()}`,
+    play: wrapped([
+      '5. The maze runs from S to G. Each is printed twice: once on a triangle, which is on the ' +
+        'outside in every shape but the cube, and once on a square, which is on the outside in the ' +
+        'cube. In one of the planks both of each are on the outside: start from either S and ' +
+        'finish at either G. Every shape below is a perfect maze, so each of those walks has ' +
+        'exactly one way. (The web page draws the shortest of them.)',
+    ]),
+    shapes: {
+      label: `One printed pattern, a perfect maze in ${rate.perfect === surface.stateCount
+        ? `every one of its ${surface.stateCount} shapes`
+        : `${rate.perfect} of its ${surface.stateCount} shapes`}:`,
+      states: mech.poses.map((_, state) => state),
+    },
+  }, options);
+  return {
+    sheets: plan.sheets,
+    cellMm: plan.cellMm,
+    edgeMm: plan.edgeMm,
+    hingesOffBoundary: plan.hingesOffBoundary,
+    grooveFolds: plan.grooveFolds,
+    perfectStates: rate.perfect,
+    stateCount: surface.stateCount,
+    views: plan.views,
+    hingesDrawn: plan.hingesDrawn,
+  };
+}
+
+/**
+ * A ring of half cubes with a maze on it, as sheets: the notes, then a piece
+ * each.
+ *
+ * Which sides are open is `printing.open` and nothing else is asked of it —
+ * not that any shape be a perfect maze, which is the caller's to have checked
+ * and to say in `notes` if it is so.
+ */
+export function buildHalfCubeRingSheets(
+  mech: HalfCubeRingMechanism,
+  surface: KineticSurface,
+  printing: Pick<KineticDesign, 'open'>,
+  marks: CubeMarks,
+  notes: HalfCubeRingNotes,
+  options: HalfCubeRingSheetOptions = {},
+): HalfCubeRingSheetPlan {
   const sheet = options.sheet ?? A4_SHEET;
   const tab = options.tabMm ?? D.bulkheadTabMm;
   const gap = options.gapMm ?? D.gapMm;
@@ -174,16 +265,19 @@ export function buildHalfCubeSheets(
   const scale = cellMm / unitsPerCell;
   const edgeMm = edgeUnits * scale;
 
-  const rate = treeRate(surface, design);
-  const ends = options.ends ?? pickPrintedEnds(surface, design);
+  const printed: Printed = {
+    start: marks.start,
+    goal: marks.goal,
+    glyphs: new Map((marks.glyphs ?? []).map(glyph => [glyph.cell, glyph.pairs])),
+  };
   const isOpen = (cellIndex: number, side: number): boolean =>
-    isSideOpen(surface, design, cellIndex, side);
+    isSideOpen(surface, printing, cellIndex, side);
 
   const flow = new SheetFlow(sheet);
   const views = layoutViews(mech, seams);
 
   // ---- The notes ----------------------------------------------------------
-  flow.title(options.title ?? `Folding maze — ${mech.object.label.toLowerCase()}`);
+  flow.title(notes.title);
   flow.notes(wrapped([
     'Print at 100%. Glue the sheets to thin card, then cut.',
     '1. Cut each piece on the dashed outline, round the shaded tabs. Everything written ' +
@@ -201,20 +295,19 @@ export function buildHalfCubeSheets(
       'lie flat side by side, and run the strip along the edge across both triangles, not ' +
       'across the squares: that side of a hinge never closes up, so the strip is never pinched.',
     '4. Nothing else is glued. The tape is the hinge, and the object folds on it.',
-    '5. The maze runs from S to G. Each is printed twice: once on a triangle, which is on the ' +
-      'outside in every shape but the cube, and once on a square, which is on the outside in the ' +
-      'cube. In one of the planks both of each are on the outside: start from either S and ' +
-      'finish at either G. Every shape below is a perfect maze, so each of those walks has ' +
-      'exactly one way. (The web page draws the shortest of them.)',
   ]));
+  flow.notes(notes.play);
+  if (notes.key) {
+    flow.add(...symbolKey(notes.key, [sheet.margin, flow.y + S.noteSize]));
+    flow.y += S.noteLeading;
+  }
   flow.link(options.url);
   flow.y += gap / 2;
 
-  flow.label(`One printed pattern, a perfect maze in ${rate.perfect === surface.stateCount
-    ? `every one of its ${surface.stateCount} shapes`
-    : `${rate.perfect} of its ${surface.stateCount} shapes`}:`);
+  flow.label(notes.shapes.label);
   const perFace = n * n;
-  flow.notes(wrapped(mech.poses.map((pose, state) => {
+  flow.notes(wrapped(notes.shapes.states.map(state => {
+    const pose = mech.poses[state]!;
     const visible = surface.visibleOfState(state);
     let squares = 0;
     let triangles = 0;
@@ -223,8 +316,8 @@ export function buildHalfCubeSheets(
       if (source.faceId < 3) squares++;
       else triangles++;
     });
-    const twice = ends.start.filter(cell => visible[cell]).length > 1
-      || ends.goal.filter(cell => visible[cell]).length > 1;
+    const twice = printed.start.filter(cell => visible[cell]).length > 1
+      || printed.goal.filter(cell => visible[cell]).length > 1;
     const shows = pose.label === 'Cube'
       ? `a cube from outside, ${squares / perFace} squares on show; the triangles line a hollow inside it`
       : pose.label === 'Star'
@@ -251,7 +344,7 @@ export function buildHalfCubeSheets(
     packed = packDiagrams(sizes, width, sheet.height - 2 * sheet.margin - headingMm);
   }
   flow.label(heading);
-  flow.add(...drawViews(mech, surface, design, ends, views, packed, sheet.margin, flow.y));
+  flow.add(...drawViews(mech, surface, printing, printed, views, packed, sheet.margin, flow.y));
   flow.turnPage();
 
   // ---- One sheet a piece --------------------------------------------------
@@ -288,9 +381,10 @@ export function buildHalfCubeSheets(
         }
       },
       isOpen,
-      start: ends.start,
-      goal: ends.goal,
+      start: printed.start,
+      goal: printed.goal,
     }));
+    flow.add(...netGlyphs(mech, piece, layout, printed.glyphs, place));
     flow.add(...tapeLabels(layout, mine, place));
     flow.y += netHeight + 2 * tab + gap;
   });
@@ -302,8 +396,6 @@ export function buildHalfCubeSheets(
     edgeMm,
     hingesOffBoundary,
     grooveFolds,
-    perfectStates: rate.perfect,
-    stateCount: surface.stateCount,
     views: views.shown.map(view => ({
       label: view.label,
       pieces: new Set(view.faces.map(face => face.piece)).size,
@@ -312,6 +404,57 @@ export function buildHalfCubeSheets(
     })),
     hingesDrawn: views.shown.reduce((sum, view) => sum + view.bars.length, 0) + views.dots.length,
   };
+}
+
+/**
+ * The symbols on one piece's net: the strokes the screen draws on a cell,
+ * carried from the face they lie on to where the unfolder put that face.
+ *
+ * A face goes onto the paper by a turn and a shift, so three of its corners
+ * say where every point of it goes; the cells are drawn from the same corners
+ * (`cellVerts2d`), so a symbol lands on its cell however the net is turned.
+ */
+function netGlyphs(
+  mech: HalfCubeRingMechanism,
+  piece: number,
+  layout: PieceLayout,
+  glyphs: ReadonlyMap<number, readonly Vec3[]>,
+  place: (p: Vec2) => Vec2,
+): PageItem[] {
+  const items: PageItem[] = [];
+  for (const [cell, pairs] of glyphs) {
+    const source = mech.sources[cell]!;
+    if (source.piece !== piece) continue;
+    const face = layout.faces.find(f => f.id === source.faceId)!;
+    const flat = layout.flatOf.get(face.id)!;
+    const onPaper = (v: Vec3): Vec2 => place(pointOnNet(face, flat, v));
+    const width = glyphWidth(2 * inradius(mech.cells[cell]!.corners.map(onPaper)));
+    for (let i = 1; i < pairs.length; i += 2) {
+      items.push({
+        kind: 'line', a: onPaper(pairs[i - 1]!), b: onPaper(pairs[i]!),
+        stroke: F.glyphColor, width, cap: 'round',
+      });
+    }
+  }
+  return items;
+}
+
+/** A point of a face, where the face lies flat: by its own first three corners. */
+export function pointOnNet(face: Face, flat: readonly Vec2[], v: Vec3): Vec2 {
+  const [o, p, q] = face.vertices as [Vec3, Vec3, Vec3];
+  const e1 = sub(p, o);
+  const e2 = sub(q, o);
+  const d = sub(v, o);
+  // v - o = a e1 + b e2, solved in the face's plane.
+  const n = cross(e1, e2);
+  const nn = dot(n, n);
+  const a = dot(cross(d, e2), n) / nn;
+  const b = dot(cross(e1, d), n) / nn;
+  const [fo, fp, fq] = flat as [Vec2, Vec2, Vec2];
+  return [
+    fo[0] + a * (fp[0] - fo[0]) + b * (fq[0] - fo[0]),
+    fo[1] + a * (fp[1] - fo[1]) + b * (fq[1] - fo[1]),
+  ];
 }
 
 // ─── the ring, laid out ──────────────────────────────────────────────────
@@ -485,8 +628,8 @@ function squaresUp(mech: HalfCubeRingMechanism, state: KineticState): KineticSta
 function drawViews(
   mech: HalfCubeRingMechanism,
   surface: KineticSurface,
-  design: KineticDesign,
-  ends: PrintedEnds,
+  printing: Pick<KineticDesign, 'open'>,
+  printed: Printed,
   views: Views,
   packed: { edge: number; at: readonly Vec2[] },
   left: number,
@@ -506,6 +649,7 @@ function drawViews(
   const marks: PageItem[] = [];
   const walls: PageItem[] = [];
   const rims: PageItem[] = [];
+  const symbols: PageItem[] = [];
   const letters: PageItem[] = [];
   const labels: PageItem[] = [];
   const numbers: PageItem[] = [];
@@ -529,8 +673,8 @@ function drawViews(
       for (const cellIndex of cellsOf.get(`${seen.piece}/${seen.face.id}`) ?? []) {
         const corners = mech.cells[cellIndex]!.corners;
         const pts = corners.map(v => project(applyPlacement(state[seen.piece]!, v)));
-        const marker = ends.start.includes(cellIndex) ? 'S'
-          : ends.goal.includes(cellIndex) ? 'G'
+        const marker = printed.start.includes(cellIndex) ? 'S'
+          : printed.goal.includes(cellIndex) ? 'G'
           : null;
         if (marker) {
           marks.push({ kind: 'poly', pts, fill: marker === 'S' ? F.startColor : F.goalColor });
@@ -540,8 +684,19 @@ function drawViews(
             color: F.markerTextColor, bold: true,
           });
         }
+        const glyph = printed.glyphs.get(cellIndex);
+        if (glyph) {
+          const width = glyphWidth(2 * inradius(pts));
+          const at = (v: Vec3): Vec2 => project(applyPlacement(state[seen.piece]!, v));
+          for (let i = 1; i < glyph.length; i += 2) {
+            symbols.push({
+              kind: 'line', a: at(glyph[i - 1]!), b: at(glyph[i]!),
+              stroke: F.glyphColor, width, cap: 'round',
+            });
+          }
+        }
         for (let side = 0; side < corners.length; side++) {
-          if (isSideOpen(surface, design, cellIndex, side)) continue;
+          if (isSideOpen(surface, printing, cellIndex, side)) continue;
           const a = pts[side]!;
           const b = pts[(side + 1) % pts.length]!;
           const key = segmentKey(a, b);
@@ -581,7 +736,7 @@ function drawViews(
     }
   });
   // The letters are the puzzle, so they go over everything but the tape.
-  return [...labels, ...paper, ...marks, ...walls, ...rims, ...numbers, ...letters, ...tape];
+  return [...labels, ...paper, ...marks, ...walls, ...rims, ...symbols, ...numbers, ...letters, ...tape];
 }
 
 /** Whether a point lies in a convex polygon, its edges included. */

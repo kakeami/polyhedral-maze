@@ -68,8 +68,6 @@ export interface InterchangeObject {
   /** What a piece is called, and what one is ruled into, for the panel. */
   readonly piece: string;
   readonly pieceCells: string;
-  /** Whether there is a pattern to print. */
-  readonly pattern: boolean;
   create(cells: number): InterchangeMechanism;
 }
 
@@ -89,7 +87,6 @@ export const INTERCHANGE_OBJECTS: readonly InterchangeObject[] = [
     symbols: STATION_SYMBOLS,
     piece: 'cube',
     pieceCells: 'Squares to a cube',
-    pattern: true,
     create: cells => createCubeRing(INFINITY_CUBE, { cells }),
   },
   {
@@ -105,7 +102,6 @@ export const INTERCHANGE_OBJECTS: readonly InterchangeObject[] = [
     symbols: STATION_SYMBOLS_ON_TRIANGLES,
     piece: 'half cube',
     pieceCells: 'Cells to a half cube',
-    pattern: false,
     create: cells => createHalfCubeRing(STAR_CUBE, { cells, stops: 'solid' }),
   },
 ];

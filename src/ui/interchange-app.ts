@@ -15,10 +15,9 @@
  * solution means: the way from start to goal crosses shapes, so it is played
  * rather than drawn, a walk and a fold at a time (`FoldSceneContext.playRoute`).
  *
- * The pattern is the folding page's too — eight cubes and a sheet of notes —
- * with this maze's marks on the cubes and this maze's rule in the notes
- * (`render/interchange-sheet-model.ts`). The star cube has none yet, and its
- * button says so.
+ * The pattern is the folding page's too — eight cubes or eight half cubes and
+ * a sheet of notes — with this maze's marks on the pieces and this maze's rule
+ * in the notes (`render/interchange-sheet-model.ts`).
  *
  * Which object is the folding page's select, and what differs between the two
  * is the object's to say (`interchange-objects.ts`): its rulings, the floors
@@ -27,7 +26,6 @@
 
 import { buildSurface } from '../core/kinetic/surface.ts';
 import type { KineticSurface } from '../core/kinetic/surface.ts';
-import type { CubeRingMechanism } from '../core/kinetic/mechanisms/cube-ring.ts';
 import type { FoldGraph } from '../core/kinetic/fold-path.ts';
 import { poseDistances } from '../core/kinetic/fold-path.ts';
 import { buildInterchangeWorld, createInterchangeSearch, unwalked } from '../core/kinetic/interchange.ts';
@@ -123,10 +121,7 @@ export function initInterchangeApp(viewportEl: HTMLElement, controlsEl: HTMLElem
     controls.setRulings(object.rulings, cells);
     controls.setStations(stations);
     controls.setFolds(folds);
-    controls.setExport({
-      enabled: object.pattern,
-      label: `Export ${object.piece === 'cube' ? 'cubes' : 'half cubes'} PDF`,
-    });
+    controls.setExportLabel(`Export ${object.piece}s PDF`);
   }
 
   function syncUrl() {
@@ -326,21 +321,22 @@ export function initInterchangeApp(viewportEl: HTMLElement, controlsEl: HTMLElem
     syncUrl();
   });
 
-  // The pattern is a sheet a cube and takes a moment to draw, so the button
+  // The pattern is a sheet a piece and takes a moment to draw, so the button
   // says so before the work starts rather than after it.
   controls.onAction('export-pdf', () => {
-    if (!build || !build.ruling.object.pattern) return;
+    if (!build) return;
     const { ruling, maze, asked } = build;
     controls.setExportBusy(true);
     setTimeout(() => {
       try {
         const url = window.location.origin + window.location.pathname
           + encodeInterchangeMaze({ object: ruling.object.id, cells: ruling.mech.cellsPerFace, ...asked });
-        // Only the rings of whole cubes have a pattern (`InterchangeObject.pattern`).
-        const mech = ruling.mech as CubeRingMechanism;
-        const plan = exportInterchangePDF(mech, ruling.world, maze, asked, { url });
+        const { object: of } = ruling;
+        const plan = exportInterchangePDF(
+          ruling.mech, ruling.world, maze, asked, { url, symbols: of.symbols, mustWalk: of.mustWalk },
+        );
         controls.showToast(
-          `${plan.sheets.length} sheets — ${ruling.mech.pieceCount} cubes `
+          `${plan.sheets.length} sheets — ${ruling.mech.pieceCount} ${of.piece}s `
           + `${plan.edgeMm.toFixed(0)} mm on a side`,
         );
       } catch (error) {

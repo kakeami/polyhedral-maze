@@ -1,9 +1,10 @@
 /**
  * The PDFs of the turning and folding patterns: the rings, the glued pair, the
  * cut solid, the ring of cubes, the ring of prisms and the ring of half cubes
- * — and the ring of cubes again with the interchange maze on it.
+ * — and the rings of cubes and of half cubes again with the interchange maze
+ * on them.
  *
- * All seven are the same three lines — build the plan, open a document, paint
+ * All eight are the same three lines — build the plan, open a document, paint
  * each sheet — because every pattern is already a list of sheets of
  * `PageItem`s, DOM-free, in page millimetres, and `pdf-face-page-painter.ts`
  * paints those unchanged. Only the mechanism and the name of the file differ,
@@ -44,6 +45,7 @@ import type { CubeRingMechanism } from '../core/kinetic/mechanisms/cube-ring.ts'
 import type { HoneycombRingMechanism } from '../core/kinetic/mechanisms/honeycomb-ring.ts';
 import type { HalfCubeRingMechanism } from '../core/kinetic/mechanisms/half-cube-ring.ts';
 import {
+  buildInterchangeHalfCubeSheets,
   buildInterchangeSheets,
   type InterchangeSheetOptions,
   type InterchangeSheetPlan,
@@ -193,13 +195,16 @@ export function exportHalfCubePDF(
   return plan;
 }
 
+/** Cubes or half cubes, as the object is: a half cube keeps one corner of its cube. */
 export function buildInterchangePDF(
-  mech: CubeRingMechanism,
+  mech: CubeRingMechanism | HalfCubeRingMechanism,
   world: InterchangeWorld,
   maze: InterchangeMaze,
   options: InterchangeSheetOptions = {},
 ): SheetPdf<InterchangeSheetPlan> {
-  return paintPlan(buildInterchangeSheets(mech, world, maze, options));
+  return 'kept' in mech
+    ? paintPlan(buildInterchangeHalfCubeSheets(mech, world, maze, options))
+    : paintPlan(buildInterchangeSheets(mech, world, maze, options));
 }
 
 /**
@@ -208,7 +213,7 @@ export function buildInterchangePDF(
  * and those three are what a link to it carries.
  */
 export function exportInterchangePDF(
-  mech: CubeRingMechanism,
+  mech: CubeRingMechanism | HalfCubeRingMechanism,
   world: InterchangeWorld,
   maze: InterchangeMaze,
   asked: { readonly stations: number; readonly folds: number; readonly seed: number },
