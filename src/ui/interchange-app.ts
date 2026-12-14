@@ -17,41 +17,49 @@
  *
  * The pattern is the folding page's too — eight cubes and a sheet of notes —
  * with this maze's marks on the cubes and this maze's rule in the notes
- * (`render/interchange-sheet-model.ts`).
+ * (`render/interchange-sheet-model.ts`). The star cube has none yet, and its
+ * button says so.
+ *
+ * Which object is the folding page's select, and what differs between the two
+ * is the object's to say (`interchange-objects.ts`): its rulings, the floors
+ * of the two sliders, the shapes the way has to walk in, and the symbols.
  */
 
 import { buildSurface } from '../core/kinetic/surface.ts';
 import type { KineticSurface } from '../core/kinetic/surface.ts';
-import { createCubeRing } from '../core/kinetic/mechanisms/cube-ring.ts';
 import type { CubeRingMechanism } from '../core/kinetic/mechanisms/cube-ring.ts';
 import type { FoldGraph } from '../core/kinetic/fold-path.ts';
 import { poseDistances } from '../core/kinetic/fold-path.ts';
-import { buildInterchangeWorld, createInterchangeSearch } from '../core/kinetic/interchange.ts';
+import { buildInterchangeWorld, createInterchangeSearch, unwalked } from '../core/kinetic/interchange.ts';
 import type { InterchangeMaze, InterchangeWorld } from '../core/kinetic/interchange.ts';
 import { buildKineticPieces, kineticWalls } from '../render/kinetic-geometry.ts';
-import {
-  STATION_SYMBOLS, interchangeRouteLegs, stationGlyph,
-} from '../render/interchange-geometry.ts';
+import { interchangeRouteLegs, stationGlyph } from '../render/interchange-geometry.ts';
 import type { RouteLeg } from '../render/interchange-geometry.ts';
 import { createFoldScene } from '../render/fold-scene.ts';
 import { exportInterchangePDF } from '../render/pdf-kinetic-sheets.ts';
 import { MAZE_STYLE } from '../render/scene-constants.ts';
 import { SCENE_PRESETS } from '../render/scene-presets.ts';
 import { createInterchangeControls } from './interchange-controls.ts';
-import { INTERCHANGE_OBJECT, interchangeRulings, walkedStates } from './interchange-objects.ts';
 import {
-  INTERCHANGE_LIMITS, decodeInterchangeParams, encodeInterchangeMaze, encodeInterchangeParams,
+  INTERCHANGE_OBJECTS, interchangeObject, mustWalkLines, walkedStates,
+} from './interchange-objects.ts';
+import type { InterchangeMechanism, InterchangeObject } from './interchange-objects.ts';
+import {
+  clampInterchangeParams, decodeInterchangeParams, encodeInterchangeMaze, encodeInterchangeParams,
   randomSeed,
 } from './interchange-param-codec.ts';
 import type { InterchangeParams } from './interchange-param-codec.ts';
 
-/** Everything that depends on the ruling alone, kept so the sliders cost nothing. */
+/** Everything that depends on the object and the ruling alone, kept so the sliders cost nothing. */
 interface Ruling {
-  mech: CubeRingMechanism;
+  object: InterchangeObject;
+  mech: InterchangeMechanism;
   surface: KineticSurface;
   graph: FoldGraph;
   world: InterchangeWorld;
   labels: string[];
+  /** The lines the way has to take a step in. */
+  mustWalk: number[];
 }
 
 interface Build {
@@ -70,8 +78,9 @@ export function initInterchangeApp(viewportEl: HTMLElement, controlsEl: HTMLElem
   const scene = createFoldScene(viewportEl, opening.style);
   const controls = createInterchangeControls(controlsEl, opening);
 
-  const rulings = new Map<number, Ruling>();
+  const rulings = new Map<string, Ruling>();
   let build: Build | null = null;
+  let object = interchangeObject(opening.object);
   let cells = opening.cells;
   let stations = opening.stations;
   let folds = opening.folds;
@@ -80,26 +89,44 @@ export function initInterchangeApp(viewportEl: HTMLElement, controlsEl: HTMLElem
   let poseIndex = opening.pose;
   let buildToken = 0;
 
-  function rulingFor(next: number): Ruling {
-    const had = rulings.get(next);
+  function rulingFor(of: InterchangeObject, next: number): Ruling {
+    const key = `${of.id}/${next}`;
+    const had = rulings.get(key);
     if (had) return had;
-    const mech = createCubeRing(INTERCHANGE_OBJECT, { cells: next });
+    const mech = of.create(next);
     const surface = buildSurface(mech, { maxStates: mech.states.length });
     const graph = mech.foldGraph();
     const lines = walkedStates(mech);
     const made: Ruling = {
+      object: of,
       mech,
       surface,
       graph,
       world: buildInterchangeWorld(surface, lines, poseDistances(graph)),
       labels: lines.map(state => mech.poses[state]!.label),
+      mustWalk: mustWalkLines(of, mech),
     };
-    rulings.set(next, made);
+    rulings.set(key, made);
     return made;
   }
 
   function currentParams(): InterchangeParams {
-    return { ...controls.getParams(), cells, stations, folds, seed, pose: poseIndex };
+    return {
+      ...controls.getParams(), object: object.id, cells, stations, folds, seed, pose: poseIndex,
+    };
+  }
+
+  /** The panel brought round to the object: its rulings, its floors, its button. */
+  function showObject() {
+    controls.setObject(object.id);
+    controls.setFloors(object.minStations, object.minFolds);
+    controls.setRulings(object.rulings, cells);
+    controls.setStations(stations);
+    controls.setFolds(folds);
+    controls.setExport({
+      enabled: object.pattern,
+      label: `Export ${object.piece === 'cube' ? 'cubes' : 'half cubes'} PDF`,
+    });
   }
 
   function syncUrl() {
@@ -119,7 +146,7 @@ export function initInterchangeApp(viewportEl: HTMLElement, controlsEl: HTMLElem
       if (reached?.[cell]) walkableHere++;
     }
     controls.setMetrics({
-      stations: `${maze.stations.length}  ${maze.stations.map((_, i) => STATION_SYMBOLS[i % STATION_SYMBOLS.length]!.char).join(' ')}`,
+      stations: `${maze.stations.length}  ${maze.stations.map((_, i) => ruling.object.symbols[i % ruling.object.symbols.length]!.char).join(' ')}`,
       folds: maze.folds,
       steps: maze.steps,
       shapesOnTheWay: new Set(maze.route.map(leg => leg.line)).size,
@@ -127,7 +154,7 @@ export function initInterchangeApp(viewportEl: HTMLElement, controlsEl: HTMLElem
       stationsOffTheWay: maze.offRoute,
       walkableHere,
       cellsHere,
-      squaresToACube: mech.cells.length / mech.pieceCount,
+      pieceCells: { label: ruling.object.pieceCells, count: mech.cells.length / mech.pieceCount },
     });
   }
 
@@ -148,7 +175,7 @@ export function initInterchangeApp(viewportEl: HTMLElement, controlsEl: HTMLElem
       decals: maze.stations.map((cell, index) => ({
         piece: mech.cells[cell]!.piece,
         cell,
-        pairs: stationGlyph(mech.cells[cell]!, index),
+        pairs: stationGlyph(mech.cells[cell]!, index, ruling.object.symbols),
         color: MAZE_STYLE.markers.stationColor,
       })),
     });
@@ -164,9 +191,9 @@ export function initInterchangeApp(viewportEl: HTMLElement, controlsEl: HTMLElem
   /** Puts a maze on screen: at once if it is found within a frame, a frame at a time if not. */
   function rebuild(keepPose: boolean) {
     const token = ++buildToken;
-    const ruling = rulingFor(cells);
+    const ruling = rulingFor(object, cells);
     const asked = { stations, folds, seed };
-    const search = createInterchangeSearch(ruling.world, asked);
+    const search = createInterchangeSearch(ruling.world, { ...asked, mustWalk: ruling.mustWalk });
     const slice = (): boolean => {
       const until = performance.now() + SLICE_MS;
       while (performance.now() < until) if (search.step()) return true;
@@ -176,7 +203,7 @@ export function initInterchangeApp(viewportEl: HTMLElement, controlsEl: HTMLElem
       const { maze, exact } = search.result();
       controls.setProgress(null);
       controls.setBusy(false);
-      controls.setStatus(exact ? '' : nearestNote(maze));
+      controls.setStatus(exact ? '' : nearestNote(ruling, maze));
       show({
         ruling,
         maze,
@@ -203,12 +230,15 @@ export function initInterchangeApp(viewportEl: HTMLElement, controlsEl: HTMLElem
   }
 
   /** What to say when the maze on show is not quite the one asked for. */
-  function nearestNote(maze: InterchangeMaze): string {
+  function nearestNote(ruling: Ruling, maze: InterchangeMaze): string {
     const got: string[] = [];
     if (maze.stations.length !== stations) got.push(`${maze.stations.length} stations`);
     if (maze.folds !== folds) got.push(`${maze.folds} folds on the way`);
     if (maze.offRoute < 1) got.push('no station off the way');
     if (!maze.covered) got.push('some cells nowhere walkable');
+    if (unwalked(maze, ruling.mustWalk) > 0) {
+      got.push(`not walked in both the ${ruling.object.mustWalk.join(' and the ')}`);
+    }
     return `Nearest found: ${got.join(', ') || 'not quite that'}. Shuffle for another seed.`;
   }
 
@@ -222,6 +252,16 @@ export function initInterchangeApp(viewportEl: HTMLElement, controlsEl: HTMLElem
     }
     poseIndex = index;
     scene.setPose(build.ruling.world.lines[index]!, { animate: true });
+  });
+
+  controls.onObject(id => {
+    const next = interchangeObject(id);
+    if (next.id === object.id) return;
+    object = next;
+    // What was asked of the last object, brought within what this one offers.
+    ({ cells, stations, folds } = clampInterchangeParams(currentParams()));
+    showObject();
+    rebuild(false);
   });
 
   controls.onRuling(next => {
@@ -254,21 +294,20 @@ export function initInterchangeApp(viewportEl: HTMLElement, controlsEl: HTMLElem
   });
 
   controls.onAction('shuffle-all', () => {
-    const offered = interchangeRulings();
+    object = INTERCHANGE_OBJECTS[Math.floor(Math.random() * INTERCHANGE_OBJECTS.length)] ?? object;
+    const offered = object.rulings;
     cells = offered[Math.floor(Math.random() * offered.length)] ?? cells;
     // Within what is found at once at any ruling: the far ends of both
     // sliders are for a visitor who asks, not for a shuffle.
-    stations = INTERCHANGE_LIMITS.minStations + Math.floor(Math.random() * 6);
-    folds = INTERCHANGE_LIMITS.minFolds + Math.floor(Math.random() * 3);
+    stations = object.minStations + Math.floor(Math.random() * 6);
+    folds = object.minFolds + Math.floor(Math.random() * (object.quickFolds - object.minFolds + 1));
     seed = randomSeed();
     const style = SCENE_PRESETS[Math.floor(Math.random() * SCENE_PRESETS.length)];
     if (style) {
       controls.setStyle(style.id);
       scene.setPreset(style.id);
     }
-    controls.setRulings(offered, cells);
-    controls.setStations(stations);
-    controls.setFolds(folds);
+    showObject();
     rebuild(false);
   });
 
@@ -290,14 +329,16 @@ export function initInterchangeApp(viewportEl: HTMLElement, controlsEl: HTMLElem
   // The pattern is a sheet a cube and takes a moment to draw, so the button
   // says so before the work starts rather than after it.
   controls.onAction('export-pdf', () => {
-    if (!build) return;
+    if (!build || !build.ruling.object.pattern) return;
     const { ruling, maze, asked } = build;
     controls.setExportBusy(true);
     setTimeout(() => {
       try {
         const url = window.location.origin + window.location.pathname
-          + encodeInterchangeMaze({ cells: ruling.mech.cellsPerFace, ...asked });
-        const plan = exportInterchangePDF(ruling.mech, ruling.world, maze, asked, { url });
+          + encodeInterchangeMaze({ object: ruling.object.id, cells: ruling.mech.cellsPerFace, ...asked });
+        // Only the rings of whole cubes have a pattern (`InterchangeObject.pattern`).
+        const mech = ruling.mech as CubeRingMechanism;
+        const plan = exportInterchangePDF(mech, ruling.world, maze, asked, { url });
         controls.showToast(
           `${plan.sheets.length} sheets — ${ruling.mech.pieceCount} cubes `
           + `${plan.edgeMm.toFixed(0)} mm on a side`,
@@ -332,6 +373,7 @@ export function initInterchangeApp(viewportEl: HTMLElement, controlsEl: HTMLElem
   });
 
   window.addEventListener('resize', () => scene.resize());
-  controls.setRulings(interchangeRulings(), cells);
+  controls.setObjects(INTERCHANGE_OBJECTS, object.id);
+  showObject();
   rebuild(true);
 }

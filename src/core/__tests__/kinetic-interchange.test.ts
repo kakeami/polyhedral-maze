@@ -3,11 +3,12 @@ import { buildSurface } from '../kinetic/surface.ts';
 import { poseDistances } from '../kinetic/fold-path.ts';
 import { createCubeRing } from '../kinetic/mechanisms/cube-ring.ts';
 import { INFINITY_CUBE } from '../kinetic/mechanisms/cube-ring-objects.ts';
+import { STAR_CUBE, createHalfCubeRing } from '../kinetic/mechanisms/half-cube-ring.ts';
 import {
-  buildInterchangeWorld, checkInterchange, createInterchangeSearch, findInterchangeMaze,
+  buildInterchangeWorld, checkInterchange, createInterchangeSearch, findInterchangeMaze, unwalked,
 } from '../kinetic/interchange.ts';
 import type { InterchangeMaze, InterchangeWorld } from '../kinetic/interchange.ts';
-import { walkedStates } from '../../ui/interchange-objects.ts';
+import { interchangeObject, mustWalkLines, walkedStates } from '../../ui/interchange-objects.ts';
 
 function worldAt(cells: number): { world: InterchangeWorld; labels: string[] } {
   const mech = createCubeRing(INFINITY_CUBE, { cells });
@@ -130,5 +131,112 @@ describe('the infinity cube as an interchange maze', () => {
       expect(check.covered).toBe(maze.covered);
       expect(routeHolds(world, maze)).toBe(true);
     }
+  });
+});
+
+describe('the star cube as an interchange maze', () => {
+  const object = interchangeObject('star-cube');
+  const starAt = (cells: number) => {
+    const mech = object.create(cells);
+    const surface = buildSurface(mech, { maxStates: mech.states.length });
+    const lines = walkedStates(mech);
+    const distances = poseDistances(mech.foldGraph());
+    return {
+      mech,
+      distances,
+      world: buildInterchangeWorld(surface, lines, distances),
+      labels: lines.map(state => mech.poses[state]!.label),
+      mustWalk: mustWalkLines(object, mech),
+    };
+  };
+  const star2 = starAt(2);
+
+  it('keeps its four hooks to fold through, and walks in its six blocks and layers', () => {
+    const { mech, labels } = star2;
+    expect(mech.states).toHaveLength(10);
+    expect(mech.poses.filter(pose => pose.label.startsWith('Hook'))).toHaveLength(4);
+    expect([...labels].sort()).toEqual(['Cube', 'Plank 1', 'Plank 2', 'Plank 3', 'Plank 4', 'Star']);
+    // The folding page's star cube is the six it is promised in, as before.
+    expect(createHalfCubeRing(STAR_CUBE, { cells: 2 }).states).toHaveLength(6);
+  });
+
+  it('is folded between round a ring of six, which without its hooks falls in two', () => {
+    const ends = new Array(6).fill(0);
+    for (const [a, b] of star2.world.transfers) { ends[a]++; ends[b]++; }
+    expect(star2.world.transfers).toHaveLength(6);
+    expect(ends).toEqual([2, 2, 2, 2, 2, 2]);
+
+    const six = createHalfCubeRing(STAR_CUBE, { cells: 2 });
+    const bare = buildInterchangeWorld(
+      buildSurface(six, { maxStates: six.states.length }), walkedStates(six), poseDistances(six.foldGraph()),
+    );
+    const group = [...Array(6).keys()];
+    const find = (x: number): number => (group[x] === x ? x : (group[x] = find(group[x]!)));
+    for (const [a, b] of bare.transfers) group[find(a)] = find(b);
+    expect(new Set(group.map(find)).size).toBe(2);
+  });
+
+  it('keeps a mark on show all the way through a hook', () => {
+    const { mech, world, distances } = star2;
+    const surface = world.surface;
+    const isLine = new Set(world.lines);
+    const states = mech.states.length;
+    for (const [from, to] of world.transfers) {
+      const a = world.lines[from]!;
+      const b = world.lines[to]!;
+      // Every run of single folds from one to the other past shapes not walked in.
+      const runs: number[][] = [];
+      const go = (path: number[]): void => {
+        for (let next = 0; next < states; next++) {
+          if (distances[path.at(-1)!]![next] !== 1 || path.includes(next)) continue;
+          if (next === b) runs.push(path.slice(1));
+          else if (!isLine.has(next)) go([...path, next]);
+        }
+      };
+      go([a]);
+      expect(runs.length).toBeGreaterThan(0);
+      for (let cell = 0; cell < surface.cellCount; cell++) {
+        if (!world.visible[from]![cell] || !world.visible[to]![cell]) continue;
+        for (const run of runs) {
+          for (const halfway of run) expect(surface.visibleOfState(halfway)[cell]).toBe(1);
+        }
+      }
+    }
+  });
+
+  it('shows every triangle in every shape but the cube, and no square in the star', () => {
+    const { mech, world, labels } = star2;
+    for (let cell = 0; cell < mech.cells.length; cell++) {
+      const triangle = mech.cells[cell]!.corners.length === 3;
+      labels.forEach((label, line) => {
+        const shown = world.visible[line]![cell] === 1;
+        if (triangle) expect(shown).toBe(label !== 'Cube');
+        else if (label === 'Star') expect(shown).toBe(false);
+      });
+    }
+  });
+
+  it('makes a maze whose way walks in the star and in the cube', () => {
+    const { world, labels, mustWalk } = starAt(3);
+    expect(mustWalk.map(line => labels[line])).toEqual(['Star', 'Cube']);
+    for (const seed of [1, 2, 3, 42]) {
+      const { maze, exact } = findInterchangeMaze(world, { stations: 4, folds: 3, seed, mustWalk });
+      expect(exact).toBe(true);
+      expect(maze.folds).toBe(3);
+      expect(unwalked(maze, mustWalk)).toBe(0);
+      for (const line of mustWalk) {
+        expect(maze.route.some(leg => leg.line === line && leg.cells.length > 1)).toBe(true);
+      }
+      expect(routeHolds(world, maze)).toBe(true);
+      expect(checkInterchange(world, maze)).toEqual({ forest: true, tree: true, marksReached: true, covered: true });
+    }
+  });
+
+  it('is not what was asked for when it does not walk in both, and says so', () => {
+    const { world, mustWalk } = starAt(2);
+    // Two folds cannot get from the star to the cube: they are three apart.
+    const { maze, exact } = findInterchangeMaze(world, { stations: 4, folds: 2, seed: 1, mustWalk, maxAttempts: 30 });
+    expect(exact).toBe(false);
+    expect(maze.folds === 2 && unwalked(maze, mustWalk) === 0).toBe(false);
   });
 });

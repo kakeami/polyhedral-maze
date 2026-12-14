@@ -43,6 +43,12 @@
  * the pattern says so any more (user's decision, 2026-10-15): both list the
  * six shapes the maze is promised in, and stop there.
  *
+ * The hooks are still somewhere the ring goes, and the interchange maze needs
+ * them for that: it folds *through* a hook on a mark, never walking in one,
+ * and without them the six shapes fall into two groups of three that no
+ * single fold joins (star, two planks; cube, the other two). So it asks for
+ * them as states (`stops: 'solid'`), and the six are what it walks in.
+ *
  * DOM-free, like everything in `core/`.
  */
 
@@ -230,17 +236,25 @@ function keptCorners(object: HalfCubeRingObject): Vec3[] {
  * The poses, named for what a hand holds: the star, the cube, and the planks.
  *
  * The whole ring's blocks and layers only — not its hooks, for the reason the
- * top of this file gives.
+ * top of this file gives — unless every stop is asked for, and then the hooks
+ * too, under the whole ring's names for them.
  *
  * A 2x2x2 whose kept corners all sit at its middle is the star; one whose kept
  * corners are all its outer corners is a cube from outside. Listed cube first
  * and star second, then the rest in the order the ring found them, so that the
  * page opens on a cube and the first thing it does is become a star.
  */
-function namedPoses(object: HalfCubeRingObject, kept: readonly Vec3[]): HalfCubeRingPose[] {
+function namedPoses(
+  object: HalfCubeRingObject,
+  kept: readonly Vec3[],
+  stops: HalfCubeRingStops,
+): HalfCubeRingPose[] {
   const shape = cubeRingShape(object.halves);
   const pieces = object.halves.ring.length;
-  const named = shape.poses.filter(pose => boxOrLayer(pose.span, pieces)).map(pose => {
+  const stopped = stops === 'solid'
+    ? shape.poses
+    : shape.poses.filter(pose => boxOrLayer(pose.span, pieces));
+  const named = stopped.map(pose => {
     const placed = shape.closures[pose.closure]!;
     let label = pose.label;
     if (pose.span.every(extent => extent === 2)) {
@@ -262,16 +276,24 @@ function namedPoses(object: HalfCubeRingObject, kept: readonly Vec3[]): HalfCube
 
 // ─── the mechanism ───────────────────────────────────────────────────────
 
+/**
+ * Which of the ring's stops are states: its blocks and layers (the default,
+ * and what the folding maze is perfect in), or every solid a hand stops at,
+ * the hooks included (what the interchange maze folds through).
+ */
+export type HalfCubeRingStops = 'block-or-layer' | 'solid';
+
 export function createHalfCubeRing(
   object: HalfCubeRingObject,
-  options: { cells?: number } = {},
+  options: { cells?: number; stops?: HalfCubeRingStops } = {},
 ): HalfCubeRingMechanism {
   const cells = options.cells ?? 2;
   if (cells < 1) throw new Error('a face needs at least one cell across it');
+  const stops = options.stops ?? 'block-or-layer';
 
   const shape = cubeRingShape(object.halves);
   const kept = keptCorners(object);
-  const poses = namedPoses(object, kept);
+  const poses = namedPoses(object, kept, stops);
   const pieces = object.halves.ring.length;
 
   const all: KineticCell[] = [];
@@ -293,7 +315,7 @@ export function createHalfCubeRing(
   const whole = createCubeRing(object.halves, { cells: 1 });
 
   return {
-    id: `half-cube-ring-${object.id}-${cells}`,
+    id: `half-cube-ring-${object.id}-${cells}${stops === 'solid' ? '-solid' : ''}`,
     pieceCount: pieces,
     cells: all,
     states: poses.map(pose => shape.closures[pose.closure]!),

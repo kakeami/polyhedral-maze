@@ -34,6 +34,11 @@
  * fold between two shapes that are walked in may pass through those, and a
  * mark that is on show at both ends is on show all the way.
  *
+ * So is which shapes the way from start to goal has to be walked in, if any:
+ * on the star cube, the star and the cube, which share no cell on show and
+ * are three folds apart, and which a route left to itself rarely walks in
+ * both of (`InterchangeOptions.mustWalk`).
+ *
  * DOM-free. Classes are the surface's (`surface.ts`): one printing means a
  * class is open in every shape at once.
  */
@@ -180,13 +185,19 @@ export interface InterchangeOptions {
   readonly seed: number;
   /** Mazes to try before settling for the nearest. Default 400. */
   readonly maxAttempts?: number;
+  /**
+   * Lines, by position in `world.lines`, the route has to take a step in —
+   * a fold straight through one does not count. None if left out.
+   */
+  readonly mustWalk?: readonly number[];
 }
 
 export interface InterchangeResult {
   readonly maze: InterchangeMaze;
   /**
    * Whether it is what was asked for: every cell walkable somewhere, that many
-   * stations, that many folds, and a station off the route.
+   * stations, that many folds, a station off the route, and a step taken in
+   * every line the route must walk in.
    */
   readonly exact: boolean;
   readonly attempts: number;
@@ -228,10 +239,12 @@ export function createInterchangeSearch(
   let settleAt = Infinity;
   let done = false;
 
+  const mustWalk = options.mustWalk ?? [];
   const rankOf = (maze: InterchangeMaze): number[] => [
     maze.route.length > 0 ? 0 : 1,
     maze.covered ? 0 : 1,
     maze.offRoute >= 1 ? 0 : 1,
+    unwalked(maze, mustWalk),
     Math.abs(maze.folds - options.folds),
     Math.abs(maze.stations.length - options.stations),
     maze.passedThrough,
@@ -245,7 +258,7 @@ export function createInterchangeSearch(
     step() {
       if (done) return true;
       attempts++;
-      const maze = attemptInterchange(world, options.stations, options.folds, rng);
+      const maze = attemptInterchange(world, options.stations, options.folds, mustWalk, rng);
       const rank = rankOf(maze);
       if (!best || better(rank, bestRank)) {
         best = maze;
@@ -269,6 +282,12 @@ export function createInterchangeSearch(
       return { maze: best, exact, attempts };
     },
   };
+}
+
+/** How many of these lines the route takes no step in. */
+export function unwalked(maze: Pick<InterchangeMaze, 'route'>, lines: readonly number[]): number {
+  const walked = new Set(maze.route.filter(leg => leg.cells.length > 1).map(leg => leg.line));
+  return lines.filter(line => !walked.has(line)).length;
 }
 
 /** The search run to its end: for tests and for anything that can wait. */
@@ -312,11 +331,17 @@ function foldEdgesOf(world: InterchangeWorld, cell: number): number[] {
  * the cells the goal could go on, one reached with a walk between every two
  * folds is taken first, and the search looks a little longer for a maze whose
  * route is like that (`createInterchangeSearch`).
+ *
+ * Lines the route must walk in come before all of that. Stations go first
+ * where the way from the start has taken a step in more of them, and only
+ * then deepest; and a goal whose way takes a step in every one is taken over
+ * any that does not, the number of folds included.
  */
 function attemptInterchange(
   world: InterchangeWorld,
   wantedStations: number,
   wantedFolds: number,
+  mustWalk: readonly number[],
   rng: Rng,
 ): InterchangeMaze {
   const { surface, visible, classEdges } = world;
@@ -443,6 +468,9 @@ function attemptInterchange(
   /** Folds made straight after a fold, on the same mark: lines only passed through. */
   const passesTo = new Int32Array(places);
   const stepsTo = new Int32Array(places);
+  /** The lines a step is taken in on the way, a bit a line. */
+  const walkedIn = new Int32Array(places);
+  const mustMask = mustWalk.reduce((mask, line) => mask | (1 << line), 0);
   const cameFrom = new Int32Array(places);
   const walkDegree = new Int32Array(places);
   let reachedList: number[] = [];
@@ -456,6 +484,7 @@ function attemptInterchange(
       foldsTo[place] = 0;
       passesTo[place] = 0;
       stepsTo[place] = 0;
+      walkedIn[place] = 0;
       cameFrom[place] = -1;
       reachedList.push(place);
     }
@@ -471,6 +500,7 @@ function attemptInterchange(
         foldsTo[other] = foldsTo[at]! + (fold ? 1 : 0);
         passesTo[other] = passesTo[at]! + (fold && foldedIn ? 1 : 0);
         stepsTo[other] = stepsTo[at]! + (fold ? 0 : 1);
+        walkedIn[other] = walkedIn[at]! | (fold ? 0 : 1 << Math.floor(at / cellCount));
         cameFrom[other] = at;
         reachedList.push(other);
       }
@@ -483,10 +513,13 @@ function attemptInterchange(
     if (placed >= wantedStations) break;
     survey();
     const root = find(startPlace);
-    const depthOf = (place: number): number => foldsTo[place]!;
+    // How far a place goes towards the route asked for: first the lines that
+    // must be walked in, of those walked on the way there, then the folds.
+    const depthOf = (place: number): number =>
+      bitCount(walkedIn[place]! & mustMask) * 1000 + foldsTo[place]!;
     let deepest = 0;
     for (const place of reachedList) deepest = Math.max(deepest, depthOf(place));
-    const goDeeper = deepest < wantedFolds;
+    const goDeeper = deepest < bitCount(mustMask) * 1000 + wantedFolds;
     rng.shuffle(cells);
     let chosen = -1;
     let chosenDepth = -Infinity;
@@ -534,7 +567,8 @@ function attemptInterchange(
         if (place >= 0 && !fits(foldEdgesOf(world, cell))) place = -1;
       }
       if (place < 0) continue;
-      const score = -Math.abs(foldsTo[place]! - wantedFolds) * 1e9
+      const score = ((walkedIn[place]! & mustMask) === mustMask ? 4e9 : 0)
+        - Math.abs(foldsTo[place]! - wantedFolds) * 1e9
         // A cell of its own before a station made over: the count of stations stays.
         + (isStation ? 0 : 5e8)
         - Math.min(passesTo[place]!, 4) * 1e8
@@ -620,6 +654,12 @@ function attemptInterchange(
     covered,
     reachedPlaces: reachedList.length,
   };
+}
+
+function bitCount(x: number): number {
+  let n = 0;
+  for (; x; x &= x - 1) n++;
+  return n;
 }
 
 /**

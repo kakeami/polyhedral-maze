@@ -15,6 +15,13 @@
  * as are the two crosses, and the lines of the cell they stand in say which
  * is which.
  *
+ * The lines of a triangle say no such thing — its sides run at 0°, 55° and
+ * 125° to one another on a half cube, and a square drawn in one is tilted
+ * whichever side it is stood on — so an object with triangular cells takes
+ * its symbols from a table with no symbol another turned by any angle at all
+ * (`STATION_SYMBOLS_ON_TRIANGLES`): the cube's, with a crescent for the square
+ * and a wave for the upright cross, each in the place of the one it replaces.
+ *
  * DOM-free and three-free, like `kinetic-geometry.ts`, which this leans on.
  */
 
@@ -54,6 +61,39 @@ function star(): Stroke {
   return out;
 }
 
+/** A crescent opening to the right: the rim of one disc, less a second disc pushed off it. */
+function crescent(): Stroke {
+  const outer = 0.95;
+  const inner = 0.8;
+  const offset = 0.4;
+  // Nudged right, so the middle of what is drawn is the middle of the cell.
+  const shift = 0.15;
+  const x = (outer * outer - inner * inner + offset * offset) / (2 * offset);
+  const y = Math.sqrt(outer * outer - x * x);
+  const a = Math.atan2(y, x);
+  const b = Math.atan2(y, x - offset);
+  const out: Stroke = [];
+  for (let i = 0; i <= 20; i++) {
+    const t = a + (i / 20) * (Math.PI * 2 - 2 * a);
+    out.push([Math.cos(t) * outer + shift, Math.sin(t) * outer]);
+  }
+  for (let i = 1; i <= 14; i++) {
+    const t = Math.PI * 2 - b - (i / 14) * (Math.PI * 2 - 2 * b);
+    out.push([offset + Math.cos(t) * inner + shift, Math.sin(t) * inner]);
+  }
+  return out;
+}
+
+/** One wave, up and then down, across the cell. */
+function wave(): Stroke {
+  const out: Stroke = [];
+  for (let i = 0; i <= 24; i++) {
+    const x = -0.9 + (i / 24) * 1.8;
+    out.push([x, 0.5 * Math.sin(Math.PI * (x + 0.9) / 0.9)]);
+  }
+  return out;
+}
+
 function heart(): Stroke {
   const out: Stroke = [];
   for (let i = 0; i <= 24; i++) {
@@ -87,6 +127,18 @@ export const STATION_SYMBOLS: readonly StationSymbol[] = [
   ] },
 ];
 
+/**
+ * The same twelve for an object whose cells are triangles, where no symbol may
+ * be another turned by any angle: the crescent stands where the square did and
+ * the wave where the upright cross did, so that a maze with few stations is
+ * told apart by the same symbols on either object.
+ */
+export const STATION_SYMBOLS_ON_TRIANGLES: readonly StationSymbol[] = STATION_SYMBOLS.map(symbol => {
+  if (symbol.name === 'square') return { name: 'crescent', char: '☾', strokes: [crescent()] };
+  if (symbol.name === 'plus') return { name: 'wave', char: '∿', strokes: [wave()] };
+  return symbol;
+});
+
 /** How much of the cell's inscribed circle a symbol fills. */
 const SYMBOL_FILL = 0.62;
 
@@ -95,10 +147,15 @@ const SYMBOL_FILL = 0.62;
  *
  * Sized to the circle the cell can hold, so it stays inside whatever the cell
  * is — a square of a cube, a triangle of a half cube — and stood up along the
- * cell's first side, which is the only direction a cell has.
+ * cell's first side, which is the only direction a cell has. From the cube's
+ * table unless told otherwise.
  */
-export function stationGlyph(cell: KineticCell, symbol: number): Vec3[] {
-  const shape = STATION_SYMBOLS[symbol % STATION_SYMBOLS.length]!;
+export function stationGlyph(
+  cell: KineticCell,
+  symbol: number,
+  symbols: readonly StationSymbol[] = STATION_SYMBOLS,
+): Vec3[] {
+  const shape = symbols[symbol % symbols.length]!;
   const centre = cellCentre(cell);
   const normal = cellNormal(cell);
   const corners = cell.corners;

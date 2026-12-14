@@ -10,13 +10,22 @@
  * The pose is a position among the shapes that are walked in, not among
  * everything the object can be put down as: a shape halfway between two of
  * them is somewhere a fold passes through, and a link cannot stand there.
+ *
+ * Which object is named the folding page's way (`object=`), and left out for
+ * the infinity cube, so every link made before there was a choice still
+ * opens the maze it named. The fewest stations and folds are the object's:
+ * a maze of the star cube has to walk in its star and its cube, which takes
+ * three folds and three stations at the least.
  */
 
 import { DEFAULT_PRESET_ID, resolvePreset } from '../render/scene-presets.ts';
 import type { PresetId } from '../render/scene-presets.ts';
-import { interchangeRulings } from './interchange-objects.ts';
+import { DEFAULT_INTERCHANGE_OBJECT, interchangeObject } from './interchange-objects.ts';
+import type { InterchangeObject } from './interchange-objects.ts';
 
 export interface InterchangeParams {
+  /** Which object, by the folding page's id for it. */
+  object: string;
   /** Maze cells across one face of one cube. */
   cells: number;
   /** Stations: the marks to fold on, beside the start and the goal. */
@@ -33,13 +42,15 @@ export interface InterchangeParams {
   style: PresetId;
 }
 
+/**
+ * The ceilings, which are the same for every object. The floors are each
+ * object's (`InterchangeObject.minStations`, `minFolds`): one station on the
+ * way and one off it, and one fold, on the infinity cube.
+ */
 export const INTERCHANGE_LIMITS = {
   maxSeed: 999999,
-  /** One on the way and one off it: fewer and there is nothing to choose between. */
-  minStations: 2,
   /** As many as there are symbols to tell them apart by. */
   maxStations: 12,
-  minFolds: 1,
   /** Past five, a maze with that long a way is rarely found in the time a slider allows. */
   maxFolds: 5,
 } as const;
@@ -49,7 +60,8 @@ export function randomSeed(): number {
 }
 
 export const DEFAULT_INTERCHANGE_PARAMS: InterchangeParams = {
-  cells: nearestRuling(4),
+  object: DEFAULT_INTERCHANGE_OBJECT.id,
+  cells: nearestRuling(DEFAULT_INTERCHANGE_OBJECT, 4),
   stations: 4,
   folds: 2,
   seed: 42,
@@ -59,19 +71,22 @@ export const DEFAULT_INTERCHANGE_PARAMS: InterchangeParams = {
   style: DEFAULT_PRESET_ID,
 };
 
-/** The nearest ruling on offer: a link cannot ask for one that is not. */
-export function nearestRuling(cells: number): number {
-  const rulings = interchangeRulings();
+/** The nearest ruling the object offers: a link cannot ask for one it has not. */
+export function nearestRuling(object: InterchangeObject, cells: number): number {
+  const rulings = object.rulings;
   return rulings.reduce((best, ruling) =>
     Math.abs(ruling - cells) < Math.abs(best - cells) ? ruling : best, rulings[0]!);
 }
 
 export function clampInterchangeParams(p: InterchangeParams): InterchangeParams {
-  const { minStations, maxStations, minFolds, maxFolds, maxSeed } = INTERCHANGE_LIMITS;
+  const { maxStations, maxFolds, maxSeed } = INTERCHANGE_LIMITS;
+  // A link that names an object this page does not have opens the default.
+  const object = interchangeObject(p.object);
   return {
-    cells: nearestRuling(Math.round(p.cells)),
-    stations: clamp(Math.round(p.stations), minStations, maxStations),
-    folds: clamp(Math.round(p.folds), minFolds, maxFolds),
+    object: object.id,
+    cells: nearestRuling(object, Math.round(p.cells)),
+    stations: clamp(Math.round(p.stations), object.minStations, maxStations),
+    folds: clamp(Math.round(p.folds), object.minFolds, maxFolds),
     seed: clamp(Math.round(p.seed), 0, maxSeed),
     // Only the floor is known here; how many shapes there are is the object's to say.
     pose: Math.max(0, Math.round(p.pose) || 0),
@@ -84,6 +99,7 @@ export function clampInterchangeParams(p: InterchangeParams): InterchangeParams 
 export function encodeInterchangeParams(params: InterchangeParams): string {
   const d = DEFAULT_INTERCHANGE_PARAMS;
   const p = new URLSearchParams();
+  if (params.object !== d.object) p.set('object', params.object);
   if (params.cells !== d.cells) p.set('n', String(params.cells));
   if (params.stations !== d.stations) p.set('stations', String(params.stations));
   if (params.folds !== d.folds) p.set('folds', String(params.folds));
@@ -101,10 +117,11 @@ export function encodeInterchangeParams(params: InterchangeParams): string {
  * being looked at when it was printed — least of all the answer playing.
  */
 export function encodeInterchangeMaze(
-  maze: Pick<InterchangeParams, 'cells' | 'stations' | 'folds' | 'seed'>,
+  maze: Pick<InterchangeParams, 'object' | 'cells' | 'stations' | 'folds' | 'seed'>,
 ): string {
   return encodeInterchangeParams({
     ...DEFAULT_INTERCHANGE_PARAMS,
+    object: maze.object,
     cells: maze.cells, stations: maze.stations, folds: maze.folds, seed: maze.seed,
   });
 }
@@ -113,6 +130,7 @@ export function decodeInterchangeParams(search: string): InterchangeParams {
   const p = new URLSearchParams(search);
   const d = DEFAULT_INTERCHANGE_PARAMS;
   return clampInterchangeParams({
+    object: p.get('object') ?? d.object,
     cells: number(p.get('n'), d.cells),
     stations: number(p.get('stations'), d.stations),
     folds: number(p.get('folds'), d.folds),

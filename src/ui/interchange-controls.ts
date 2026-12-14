@@ -10,7 +10,9 @@
  *
  * Built like the other three, with their vocabulary and their order: a number
  * is a slider with its value in the label, a named choice is a select, the
- * seed is a field, and Seed and Style come last.
+ * seed is a field, and Seed and Style come last. The object is a select at
+ * the top with a line of counts under it, as on the folding page, and the
+ * floors of the two sliders are the object's.
  */
 
 import { SCENE_PRESETS } from '../render/scene-presets.ts';
@@ -19,6 +21,8 @@ import { pageSwitchHTML, sourceLinkHTML } from './page-nav.ts';
 import { byId, esc, showToast } from './panel.ts';
 import { INTERCHANGE_LIMITS } from './interchange-param-codec.ts';
 import type { InterchangeParams } from './interchange-param-codec.ts';
+import { interchangeObject } from './interchange-objects.ts';
+import type { InterchangeObject } from './interchange-objects.ts';
 
 export interface InterchangeMetrics {
   /** The symbols of the stations placed, in order. */
@@ -32,11 +36,23 @@ export interface InterchangeMetrics {
   /** In the shape on show: cells that can be walked on, of the cells outside. */
   readonly walkableHere: number;
   readonly cellsHere: number;
-  readonly squaresToACube: number;
+  /** What one piece is ruled into, named for the piece: squares to a cube. */
+  readonly pieceCells: { readonly label: string; readonly count: number };
 }
 
 export interface InterchangeControlsContext {
   getParams(): InterchangeParams;
+  /** The objects on offer, and which one is on show. */
+  setObjects(objects: readonly InterchangeObject[], current: string): void;
+  /** Follows a shuffle that picked a different object. */
+  setObject(id: string): void;
+  /** The fewest stations and folds the object can be asked for. */
+  setFloors(minStations: number, minFolds: number): void;
+  /**
+   * Whether the object has a pattern, and what the button says. A button that
+   * fails when pressed is worse than one that says why it is not there.
+   */
+  setExport(state: { enabled: boolean; label: string }): void;
   setRulings(rulings: readonly number[], current: number): void;
   setStations(stations: number): void;
   setFolds(folds: number): void;
@@ -51,6 +67,7 @@ export interface InterchangeControlsContext {
   setProgress(fraction: number | null): void;
   setBusy(busy: boolean): void;
   setExportBusy(busy: boolean): void;
+  onObject(cb: (id: string) => void): void;
   onRuling(cb: (cells: number) => void): void;
   onStations(cb: (stations: number) => void): void;
   onFolds(cb: (folds: number) => void): void;
@@ -70,6 +87,8 @@ export function createInterchangeControls(
   container.innerHTML = buildHTML(initial);
   const el = byId(container);
 
+  const objectSelect = el<HTMLSelectElement>('ix-object');
+  const objectNote = el<HTMLDivElement>('ix-object-note');
   const cellsSlider = el<HTMLInputElement>('ix-cells');
   const cellsValue = el<HTMLSpanElement>('ix-cells-val');
   const stationsSlider = el<HTMLInputElement>('ix-stations');
@@ -91,6 +110,8 @@ export function createInterchangeControls(
   const exportBtn = el<HTMLButtonElement>('ix-export-pdf');
 
   const actions = new Map<string, () => void>();
+  let objects: readonly InterchangeObject[] = [];
+  let objectCallback: ((id: string) => void) | null = null;
   let rulings: readonly number[] = [];
   let rulingCallback: ((cells: number) => void) | null = null;
   let stationsCallback: ((stations: number) => void) | null = null;
@@ -100,10 +121,18 @@ export function createInterchangeControls(
   /** Looking for a maze, and drawing the pattern of one: either keeps the button shut. */
   let searching = false;
   let exporting = false;
+  let exportState = { enabled: true, label: EXPORT_LABEL };
   const showExport = () => {
-    exportBtn.textContent = exporting ? 'Exporting...' : EXPORT_LABEL;
-    exportBtn.disabled = searching || exporting;
+    exportBtn.textContent = exporting ? 'Exporting...' : exportState.label;
+    exportBtn.disabled = !exportState.enabled || searching || exporting;
+    exportBtn.title = exportState.enabled ? '' : 'This object has no printed pattern yet';
   };
+  const blurbOf = (id: string) => objects.find(object => object.id === id)?.blurb ?? '';
+
+  objectSelect.addEventListener('change', () => {
+    objectNote.textContent = blurbOf(objectSelect.value);
+    objectCallback?.(objectSelect.value);
+  });
 
   const rulingAt = (index: number) => rulings[index] ?? rulings[0] ?? 0;
 
@@ -134,6 +163,7 @@ export function createInterchangeControls(
   return {
     getParams() {
       return {
+        object: objectSelect.value,
         cells: rulingAt(Number(cellsSlider.value)),
         stations: Number(stationsSlider.value),
         folds: Number(foldsSlider.value),
@@ -143,6 +173,26 @@ export function createInterchangeControls(
         autoRotate: autoRotate.checked,
         style: styleSelect.value as PresetId,
       };
+    },
+    setObjects(next, current) {
+      objects = next;
+      objectSelect.innerHTML = next.map(object =>
+        `<option value="${esc(object.id)}"${object.id === current ? ' selected' : ''}>` +
+        `${esc(object.label)}</option>`).join('');
+      objectSelect.value = current;
+      objectNote.textContent = blurbOf(current);
+    },
+    setObject(id) {
+      objectSelect.value = id;
+      objectNote.textContent = blurbOf(id);
+    },
+    setFloors(minStations, minFolds) {
+      stationsSlider.min = String(minStations);
+      foldsSlider.min = String(minFolds);
+    },
+    setExport(state) {
+      exportState = { ...state };
+      showExport();
     },
     setRulings(next, current) {
       rulings = next;
@@ -185,7 +235,7 @@ export function createInterchangeControls(
         ['Shapes on the way', `${m.shapesOnTheWay} of ${m.shapes}`],
         ['Stations off the way', String(m.stationsOffTheWay)],
         ['Walkable here', `${m.walkableHere} of ${m.cellsHere} cells`],
-        ['Squares to a cube', String(m.squaresToACube)],
+        [m.pieceCells.label, String(m.pieceCells.count)],
       ].map(([k, v]) => `<div><span>${esc(k!)}</span><span>${esc(v!)}</span></div>`).join('');
     },
     setStatus(text) {
@@ -201,6 +251,7 @@ export function createInterchangeControls(
       progressFill.style.width = `${Math.round(Math.max(0, Math.min(1, fraction)) * 100)}%`;
     },
     setBusy(busy) {
+      objectSelect.disabled = busy || objects.length < 2;
       seedInput.disabled = busy;
       shuffleSeedBtn.disabled = busy;
       shuffleAllBtn.disabled = busy;
@@ -211,6 +262,9 @@ export function createInterchangeControls(
     setExportBusy(busy) {
       exporting = busy;
       showExport();
+    },
+    onObject(cb) {
+      objectCallback = cb;
     },
     onRuling(cb) {
       rulingCallback = cb;
@@ -252,7 +306,8 @@ const BLURB =
   'into another shape and walk on. There is exactly one way from start to goal.';
 
 function buildHTML(p: InterchangeParams): string {
-  const { minStations, maxStations, minFolds, maxFolds, maxSeed } = INTERCHANGE_LIMITS;
+  const { maxStations, maxFolds, maxSeed } = INTERCHANGE_LIMITS;
+  const { minStations, minFolds } = interchangeObject(p.object);
   const styleOptions = SCENE_PRESETS.map(style =>
     `<option value="${esc(style.id)}"${style.id === p.style ? ' selected' : ''}>` +
     `${esc(style.label)}</option>`).join('');
@@ -261,6 +316,11 @@ function buildHTML(p: InterchangeParams): string {
 
     <h2>Interchange Maze</h2>
     <p class="blurb">${esc(BLURB)}</p>
+
+    <label>Object
+      <select id="ix-object"></select>
+    </label>
+    <div class="shape-info" id="ix-object-note"></div>
 
     <label>Cells across a face: <span id="ix-cells-val">${p.cells}</span>
       <input id="ix-cells" type="range" min="0" max="0" value="0" />

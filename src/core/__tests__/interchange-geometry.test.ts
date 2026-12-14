@@ -10,8 +10,10 @@ import {
   buildKineticPieces, cellCentre, cellNormal, kineticSolutionPath,
 } from '../../render/kinetic-geometry.ts';
 import {
-  STATION_SYMBOLS, interchangeRouteLegs, stationGlyph,
+  STATION_SYMBOLS, STATION_SYMBOLS_ON_TRIANGLES, interchangeRouteLegs, stationGlyph,
 } from '../../render/interchange-geometry.ts';
+import type { StationSymbol } from '../../render/interchange-geometry.ts';
+import { interchangeObject } from '../../ui/interchange-objects.ts';
 import { INTERCHANGE_LIMITS } from '../../ui/interchange-param-codec.ts';
 
 const mech = createCubeRing(INFINITY_CUBE, { cells: 3 });
@@ -93,6 +95,109 @@ describe('the symbols stations are told apart by', () => {
     expect(kinds.get(maze.goal)).toBe('goal');
     for (const cell of maze.stations) expect(kinds.get(cell)).toBe('station');
     expect(kinds.size).toBe(2 + maze.stations.length);
+  });
+});
+
+/**
+ * A symbol as points spread evenly along its strokes, moved so their middle is
+ * the origin and scaled so the farthest is 1: on the star cube one symbol may
+ * stand on a square and another on a triangle half its width, so two symbols
+ * that differ only in size are one symbol.
+ */
+function outline(symbol: StationSymbol, count = 96): [number, number][] {
+  const segments: [[number, number], [number, number], number][] = [];
+  for (const stroke of symbol.strokes) {
+    for (let i = 1; i < stroke.length; i++) {
+      const a = stroke[i - 1]! as [number, number];
+      const b = stroke[i]! as [number, number];
+      segments.push([a, b, Math.hypot(b[0] - a[0], b[1] - a[1])]);
+    }
+  }
+  const total = segments.reduce((sum, [, , length]) => sum + length, 0);
+  const points: [number, number][] = [];
+  for (const [a, b, length] of segments) {
+    const k = Math.max(1, Math.round(count * length / total));
+    for (let j = 0; j < k; j++) points.push([a[0] + (b[0] - a[0]) * j / k, a[1] + (b[1] - a[1]) * j / k]);
+  }
+  const cx = points.reduce((sum, p) => sum + p[0], 0) / points.length;
+  const cy = points.reduce((sum, p) => sum + p[1], 0) / points.length;
+  const reach = Math.max(...points.map(p => Math.hypot(p[0] - cx, p[1] - cy)));
+  return points.map(p => [(p[0] - cx) / reach, (p[1] - cy) / reach]);
+}
+
+/** How near two symbols come, turned against each other by any whole number of degrees in steps of `step`. */
+function nearestAtAnyTurn(a: StationSymbol, b: StationSymbol, step = 4): number {
+  const one = outline(a);
+  const other = outline(b);
+  const farthest = (from: [number, number][], to: [number, number][]): number =>
+    Math.max(...from.map(p => Math.min(...to.map(q => Math.hypot(p[0] - q[0], p[1] - q[1])))));
+  let least = Infinity;
+  for (let degrees = 0; degrees < 360; degrees += step) {
+    const t = degrees * Math.PI / 180;
+    const turned = one.map(([x, y]) =>
+      [x * Math.cos(t) - y * Math.sin(t), x * Math.sin(t) + y * Math.cos(t)] as [number, number]);
+    least = Math.min(least, Math.max(farthest(turned, other), farthest(other, turned)));
+  }
+  return least;
+}
+
+describe('the symbols for an object whose cells are triangles', () => {
+  it("is the cube's twelve with the square and the upright cross replaced, each in its place", () => {
+    expect(STATION_SYMBOLS_ON_TRIANGLES).toHaveLength(STATION_SYMBOLS.length);
+    expect(new Set(STATION_SYMBOLS_ON_TRIANGLES.map(symbol => symbol.char)).size)
+      .toBe(STATION_SYMBOLS_ON_TRIANGLES.length);
+    const changed = STATION_SYMBOLS.flatMap((symbol, i) =>
+      STATION_SYMBOLS_ON_TRIANGLES[i]!.name === symbol.name ? [] : [`${symbol.name}>${STATION_SYMBOLS_ON_TRIANGLES[i]!.name}`]);
+    expect(changed).toEqual(['square>crescent', 'plus>wave']);
+    expect(interchangeObject('star-cube').symbols).toBe(STATION_SYMBOLS_ON_TRIANGLES);
+    expect(interchangeObject('infinity-cube').symbols).toBe(STATION_SYMBOLS);
+  });
+
+  it('is needed: on the cube a diamond is a square turned an eighth, and so are the two crosses', () => {
+    const named = (name: string) => STATION_SYMBOLS.find(symbol => symbol.name === name)!;
+    expect(nearestAtAnyTurn(named('diamond'), named('square'))).toBeLessThan(0.09);
+    expect(nearestAtAnyTurn(named('cross'), named('plus'))).toBeLessThan(0.09);
+  });
+
+  it('has none that is another turned by any angle, whatever its size', () => {
+    const table = STATION_SYMBOLS_ON_TRIANGLES;
+    for (let a = 0; a < table.length; a++) {
+      for (let b = a + 1; b < table.length; b++) {
+        // In units of the farther symbol's reach. A circle and a hexagon are
+        // the nearest two, at 0.13, on either object.
+        expect(nearestAtAnyTurn(table[a]!, table[b]!), `${table[a]!.name} / ${table[b]!.name}`)
+          .toBeGreaterThan(0.09);
+      }
+    }
+  });
+
+  it('draws each inside a triangle of a half cube, flat on it', () => {
+    const star = interchangeObject('star-cube').create(3);
+    const index = star.cells.findIndex(cell => cell.corners.length === 3);
+    const cell = star.cells[index]!;
+    const normal = cellNormal(cell);
+    const [p, q, r] = cell.corners as [number[], number[], number[]];
+    const inside = (point: number[]): boolean => {
+      // Each side has the point on the same side as the cell's middle.
+      const centre = cellCentre(cell);
+      const sideOf = (a: number[], b: number[], x: number[]) => {
+        const ab = [b[0]! - a[0]!, b[1]! - a[1]!, b[2]! - a[2]!];
+        const ax = [x[0]! - a[0]!, x[1]! - a[1]!, x[2]! - a[2]!];
+        const c = [ab[1]! * ax[2]! - ab[2]! * ax[1]!, ab[2]! * ax[0]! - ab[0]! * ax[2]!, ab[0]! * ax[1]! - ab[1]! * ax[0]!];
+        return c[0]! * normal[0] + c[1]! * normal[1] + c[2]! * normal[2];
+      };
+      return [[p, q], [q, r], [r, p]].every(([a, b]) => sideOf(a!, b!, point) * sideOf(a!, b!, centre) > 0);
+    };
+    STATION_SYMBOLS_ON_TRIANGLES.forEach((_, symbol) => {
+      const pairs = stationGlyph(cell, symbol, STATION_SYMBOLS_ON_TRIANGLES);
+      expect(pairs.length).toBeGreaterThan(0);
+      const centre = cellCentre(cell);
+      for (const point of pairs) {
+        const d = [point[0] - centre[0], point[1] - centre[1], point[2] - centre[2]];
+        expect(Math.abs(d[0]! * normal[0] + d[1]! * normal[1] + d[2]! * normal[2])).toBeLessThan(1e-9);
+        expect(inside(point), STATION_SYMBOLS_ON_TRIANGLES[symbol]!.name).toBe(true);
+      }
+    });
   });
 });
 
