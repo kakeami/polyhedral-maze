@@ -216,7 +216,9 @@ describe('the star cube', () => {
     const at = object.create(cells) as HalfCubeRingMechanism;
     const surface = buildSurface(at, { maxStates: at.states.length });
     const w = buildInterchangeWorld(surface, walkedStates(at), poseDistances(at.foldGraph()));
-    const { maze: m } = findInterchangeMaze(w, { stations, folds, seed, mustWalk: mustWalkLines(object, at) });
+    const { maze: m } = findInterchangeMaze(w, {
+      stations, folds, seed, mustWalk: mustWalkLines(object, at), sparing: object.sparing,
+    });
     const options = { symbols: object.symbols, mustWalk: object.mustWalk };
     return { mech: at, world: w, maze: m, plan: buildInterchangeHalfCubeSheets(at, w, m, options) };
   }

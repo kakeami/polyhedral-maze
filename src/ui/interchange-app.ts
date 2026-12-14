@@ -188,7 +188,9 @@ export function initInterchangeApp(viewportEl: HTMLElement, controlsEl: HTMLElem
     const token = ++buildToken;
     const ruling = rulingFor(object, cells);
     const asked = { stations, folds, seed };
-    const search = createInterchangeSearch(ruling.world, { ...asked, mustWalk: ruling.mustWalk });
+    const search = createInterchangeSearch(ruling.world, {
+      ...asked, mustWalk: ruling.mustWalk, sparing: ruling.object.sparing,
+    });
     const slice = (): boolean => {
       const until = performance.now() + SLICE_MS;
       while (performance.now() < until) if (search.step()) return true;

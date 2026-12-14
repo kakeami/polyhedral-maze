@@ -209,7 +209,7 @@ function interchangeOnStars(cells: number, stations: number, folds: number, seed
   const surface = buildSurface(mech, { maxStates: mech.states.length });
   const world = buildInterchangeWorld(surface, walkedStates(mech), poseDistances(mech.foldGraph()));
   const mustWalk = mustWalkLines(object, mech);
-  const { maze } = findInterchangeMaze(world, { stations, folds, seed, mustWalk });
+  const { maze } = findInterchangeMaze(world, { stations, folds, seed, mustWalk, sparing: object.sparing });
   return url => buildInterchangeHalfCubeSheets(mech, world, maze, {
     url, symbols: object.symbols, mustWalk: object.mustWalk,
   });

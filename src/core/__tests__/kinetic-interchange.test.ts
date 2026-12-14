@@ -101,6 +101,30 @@ describe('the infinity cube as an interchange maze', () => {
     expect([...other.open].sort((x, y) => x - y)).not.toEqual([...a.open].sort((x, y) => x - y));
   });
 
+  it('makes the mazes its printed links name, seed for seed', () => {
+    // A pattern's QR code carries the ruling, the dials and the seed, and the
+    // page makes the maze again from them: what a seed makes is fixed.
+    const digest = (open: Set<number>): number => {
+      let hash = 2166136261;
+      for (const classId of [...open].sort((a, b) => a - b)) {
+        hash ^= classId;
+        hash = Math.imul(hash, 16777619) >>> 0;
+      }
+      return hash;
+    };
+    const cases = [
+      { cells: 4, stations: 4, folds: 2, seed: 42, start: 536, goal: 77, marks: [189, 471, 109, 756], attempts: 6, hash: 130552212 },
+      { cells: 7, stations: 8, folds: 5, seed: 3, start: 2160, goal: 339, marks: [733, 697, 1785, 1767, 297, 1129, 973, 328], attempts: 122, hash: 910395164 },
+    ];
+    for (const { cells, stations, folds, seed, start, goal, marks, attempts, hash } of cases) {
+      const { world } = worldAt(cells);
+      const found = findInterchangeMaze(world, { stations, folds, seed });
+      expect([found.maze.start, found.maze.goal, found.maze.stations, found.attempts])
+        .toEqual([start, goal, marks, attempts]);
+      expect(digest(found.maze.open)).toBe(hash);
+    }
+  });
+
   it('gives the nearest thing when what was asked for is not there', () => {
     // Two squares a face has room for five or six stations, not twelve.
     const { world } = worldAt(2);
@@ -216,19 +240,34 @@ describe('the star cube as an interchange maze', () => {
     }
   });
 
-  it('makes a maze whose way walks in the star and in the cube', () => {
+  it('makes a maze whose way walks in the star and in the cube, three folds to five', () => {
     const { world, labels, mustWalk } = starAt(3);
     expect(mustWalk.map(line => labels[line])).toEqual(['Star', 'Cube']);
-    for (const seed of [1, 2, 3, 42]) {
-      const { maze, exact } = findInterchangeMaze(world, { stations: 4, folds: 3, seed, mustWalk });
+    expect(object.sparing).toBe(true);
+    for (const [folds, seed] of [[3, 1], [3, 42], [4, 2], [4, 42], [5, 3], [5, 42]] as const) {
+      const { maze, exact } = findInterchangeMaze(world, { stations: 4, folds, seed, mustWalk, sparing: true });
       expect(exact).toBe(true);
-      expect(maze.folds).toBe(3);
+      expect(maze.folds).toBe(folds);
       expect(unwalked(maze, mustWalk)).toBe(0);
       for (const line of mustWalk) {
         expect(maze.route.some(leg => leg.line === line && leg.cells.length > 1)).toBe(true);
       }
       expect(routeHolds(world, maze)).toBe(true);
       expect(checkInterchange(world, maze)).toEqual({ forest: true, tree: true, marksReached: true, covered: true });
+    }
+  });
+
+  it('starts, made sparing, on a cell on show in as few shapes as any', () => {
+    const { world, mustWalk } = starAt(2);
+    const shownIn = (cell: number) => world.visible.filter(row => row[cell]).length;
+    let fewest = Infinity;
+    for (let cell = 0; cell < world.surface.cellCount; cell++) {
+      if (shownIn(cell) > 0) fewest = Math.min(fewest, shownIn(cell));
+    }
+    expect(fewest).toBe(2);
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const { maze } = findInterchangeMaze(world, { stations: 4, folds: 3, seed, mustWalk, sparing: true, maxAttempts: 5 });
+      expect(shownIn(maze.start)).toBe(fewest);
     }
   });
 

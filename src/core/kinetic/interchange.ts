@@ -37,7 +37,9 @@
  * So is which shapes the way from start to goal has to be walked in, if any:
  * on the star cube, the star and the cube, which share no cell on show and
  * are three folds apart, and which a route left to itself rarely walks in
- * both of (`InterchangeOptions.mustWalk`).
+ * both of (`InterchangeOptions.mustWalk`). And whether the marks go where they
+ * use up least of what marks can go on (`InterchangeOptions.sparing`), which
+ * the star cube needs and the infinity cube must not change to.
  *
  * DOM-free. Classes are the surface's (`surface.ts`): one printing means a
  * class is open in every shape at once.
@@ -190,6 +192,21 @@ export interface InterchangeOptions {
    * a fold straight through one does not count. None if left out.
    */
   readonly mustWalk?: readonly number[];
+  /**
+   * Put the marks where they use up least of what marks can go on. A mark
+   * can only go on a cell the start reaches in one line, and putting one
+   * down joins the cell's every line, the tree around it with them: on an
+   * object whose cells are mostly on show in many lines at once (the star
+   * cube's triangles, in five), the tree grows in all five at once, a cell in
+   * it is reached in several lines, and the route runs out of cells to fold
+   * on before it is as long as asked. So the start goes on a cell on show in as
+   * few lines as any; of the cells a station could go on at the same depth,
+   * the one on show in fewest lines, then the one furthest walked; and the
+   * goal goes down the moment a cell for it is free at the depth asked for,
+   * before what grows after takes that cell too. Left out, a maze is made as
+   * it always was: the infinity cube's printed links name its mazes by seed.
+   */
+  readonly sparing?: boolean;
 }
 
 export interface InterchangeResult {
@@ -258,7 +275,9 @@ export function createInterchangeSearch(
     step() {
       if (done) return true;
       attempts++;
-      const maze = attemptInterchange(world, options.stations, options.folds, mustWalk, rng);
+      const maze = attemptInterchange(
+        world, options.stations, options.folds, mustWalk, options.sparing === true, rng,
+      );
       const rank = rankOf(maze);
       if (!best || better(rank, bestRank)) {
         best = maze;
@@ -336,12 +355,19 @@ function foldEdgesOf(world: InterchangeWorld, cell: number): number[] {
  * where the way from the start has taken a step in more of them, and only
  * then deepest; and a goal whose way takes a step in every one is taken over
  * any that does not, the number of folds included.
+ *
+ * Asked to be `sparing`, three things change, and nothing else: the start is
+ * drawn from the cells on show in fewest lines; a station at the depth wanted
+ * goes on the cell on show in fewest lines, then the one with the longest walk
+ * to it; and the goal is put down as soon as a cell is free for it at the
+ * depth asked for, rather than after the last station.
  */
 function attemptInterchange(
   world: InterchangeWorld,
   wantedStations: number,
   wantedFolds: number,
   mustWalk: readonly number[],
+  sparing: boolean,
   rng: Rng,
 ): InterchangeMaze {
   const { surface, visible, classEdges } = world;
@@ -416,10 +442,19 @@ function attemptInterchange(
   };
 
   const shown: number[] = [];
+  /** How many lines the cell is on show in. */
+  const shownIn = new Uint8Array(cellCount);
   for (let cell = 0; cell < cellCount; cell++) {
-    if (visible.some(row => row[cell])) shown.push(cell);
+    for (const row of visible) shownIn[cell]! += row[cell]!;
+    if (shownIn[cell]) shown.push(cell);
   }
-  const start = shown[rng.nextInt(shown.length)]!;
+  let startFrom = shown;
+  if (sparing) {
+    let fewest = Infinity;
+    for (const cell of shown) fewest = Math.min(fewest, shownIn[cell]!);
+    startFrom = shown.filter(cell => shownIn[cell] === fewest);
+  }
+  const start = startFrom[rng.nextInt(startFrom.length)]!;
   tryMark(start);
   let startPlace = -1;
   for (let line = 0; line < lineCount && startPlace < 0; line++) {
@@ -507,9 +542,49 @@ function attemptInterchange(
     }
   };
 
+  // How good a cell is for the goal, reached at this place: the right number
+  // of folds in — failing that, the nearest to it — reached with a walk
+  // between every two folds if any is, at a dead end if there is one, and then
+  // as far to walk as any.
+  const goalScore = (place: number, isStation: boolean): number =>
+    ((walkedIn[place]! & mustMask) === mustMask ? 4e9 : 0)
+    - Math.abs(foldsTo[place]! - wantedFolds) * 1e9
+    // A cell of its own before a station made over: the count of stations stays.
+    + (isStation ? 0 : 5e8)
+    - Math.min(passesTo[place]!, 4) * 1e8
+    + (walkDegree[place] === 1 ? 5e7 : 0)
+    + stepsTo[place]!;
+  /** The best free cell for the goal exactly as deep as asked, or -1. */
+  const goalAtDepth = (): number => {
+    survey();
+    const root = find(startPlace);
+    let best = -1;
+    let bestScore = -Infinity;
+    for (const cell of shown) {
+      if (cell === start || marked[cell]) continue;
+      const place = onlyReachedPlace(cell, root);
+      if (place < 0 || foldsTo[place] !== wantedFolds || (walkedIn[place]! & mustMask) !== mustMask) continue;
+      if (!fits(foldEdgesOf(world, cell))) continue;
+      const score = goalScore(place, false);
+      if (score > bestScore) {
+        bestScore = score;
+        best = cell;
+      }
+    }
+    return best;
+  };
+
   const cells = [...shown];
+  let goal = -1;
   for (let placed = 0; ; placed++) {
     grow();
+    if (sparing && goal < 0) {
+      goal = goalAtDepth();
+      if (goal >= 0) {
+        tryMark(goal);
+        grow();
+      }
+    }
     if (placed >= wantedStations) break;
     survey();
     const root = find(startPlace);
@@ -519,10 +594,12 @@ function attemptInterchange(
       bitCount(walkedIn[place]! & mustMask) * 1000 + foldsTo[place]!;
     let deepest = 0;
     for (const place of reachedList) deepest = Math.max(deepest, depthOf(place));
-    const goDeeper = deepest < bitCount(mustMask) * 1000 + wantedFolds;
+    const goDeeper = goal < 0 && deepest < bitCount(mustMask) * 1000 + wantedFolds;
     rng.shuffle(cells);
     let chosen = -1;
     let chosenDepth = -Infinity;
+    let chosenLines = Infinity;
+    let chosenSteps = -1;
     for (const cell of cells) {
       if (marked[cell]) continue;
       const place = onlyReachedPlace(cell, root);
@@ -531,9 +608,23 @@ function attemptInterchange(
         chosen = cell;
         break;
       }
-      if (depthOf(place) > chosenDepth) {
+      const depth = depthOf(place);
+      if (sparing) {
+        // The deepest, then on show in fewest lines, then the longest walk.
+        const lines = shownIn[cell]!;
+        const steps = stepsTo[place]!;
+        if (depth > chosenDepth
+          || (depth === chosenDepth && (lines < chosenLines || (lines === chosenLines && steps > chosenSteps)))) {
+          chosen = cell;
+          chosenDepth = depth;
+          chosenLines = lines;
+          chosenSteps = steps;
+        }
+        continue;
+      }
+      if (depth > chosenDepth) {
         chosen = cell;
-        chosenDepth = depthOf(place);
+        chosenDepth = depth;
         if (chosenDepth === deepest) break;
       }
     }
@@ -542,12 +633,10 @@ function attemptInterchange(
     stations.push(chosen);
   }
 
-  // The goal: a cell the right number of folds in — failing that, the nearest
-  // to it — reached with a walk between every two folds if any is, at a dead
-  // end if there is one, and then as far to walk as any.
+  // The goal, if it is not down yet: the best cell for it of all there are,
+  // a station made over if no cell of its own will do.
   survey();
-  let goal = -1;
-  {
+  if (goal < 0) {
     const root = find(startPlace);
     let bestScore = -Infinity;
     let fresh = false;
@@ -567,13 +656,7 @@ function attemptInterchange(
         if (place >= 0 && !fits(foldEdgesOf(world, cell))) place = -1;
       }
       if (place < 0) continue;
-      const score = ((walkedIn[place]! & mustMask) === mustMask ? 4e9 : 0)
-        - Math.abs(foldsTo[place]! - wantedFolds) * 1e9
-        // A cell of its own before a station made over: the count of stations stays.
-        + (isStation ? 0 : 5e8)
-        - Math.min(passesTo[place]!, 4) * 1e8
-        + (walkDegree[place] === 1 ? 5e7 : 0)
-        + stepsTo[place]!;
+      const score = goalScore(place, isStation);
       if (score > bestScore) {
         bestScore = score;
         goal = cell;

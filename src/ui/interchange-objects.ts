@@ -32,6 +32,11 @@
  *   which is what the infinity cube's finest prints a square's at.
  * - A triangle's sides do not tell a square from a diamond, so its symbols
  *   are a table of their own (`STATION_SYMBOLS_ON_TRIANGLES`).
+ * - A triangle is on show in five shapes, and a mark on one joins all five:
+ *   grown as the infinity cube's mazes are, the route runs out of cells to
+ *   fold on, and four or five folds came out for one seed in two. Its mazes
+ *   are made `sparing` (`InterchangeOptions.sparing`). The infinity cube's
+ *   are not and cannot be: its printed links name their mazes by seed.
  */
 
 import { INFINITY_CUBE, cubeRingRulings } from '../core/kinetic/mechanisms/cube-ring-objects.ts';
@@ -64,6 +69,12 @@ export interface InterchangeObject {
   readonly quickFolds: number;
   /** The shapes the way from start to goal has to take a step in, by name. */
   readonly mustWalk: readonly string[];
+  /**
+   * Whether its mazes are made `sparing` (`InterchangeOptions.sparing`). Never
+   * to be turned on for an object whose patterns have been printed with a
+   * link, since the link names a maze by its seed.
+   */
+  readonly sparing: boolean;
   readonly symbols: readonly StationSymbol[];
   /** What a piece is called, and what one is ruled into, for the panel. */
   readonly piece: string;
@@ -84,6 +95,7 @@ export const INTERCHANGE_OBJECTS: readonly InterchangeObject[] = [
     minFolds: 1,
     quickFolds: 3,
     mustWalk: [],
+    sparing: false,
     symbols: STATION_SYMBOLS,
     piece: 'cube',
     pieceCells: 'Squares to a cube',
@@ -96,9 +108,12 @@ export const INTERCHANGE_OBJECTS: readonly InterchangeObject[] = [
     rulings: halfCubeRingRulings(STAR_CUBE).filter(cells => cells <= STAR_CUBE_MAX_CELLS),
     minStations: 3,
     minFolds: 3,
-    // Four and five are found for one seed in two, give or take.
+    // Four and five are found too, but not with three stations, which a
+    // shuffle draws as often as any: two of them on the way, and the star and
+    // the cube opposite on the ring of six, is three folds whatever is between.
     quickFolds: 3,
     mustWalk: ['Star', 'Cube'],
+    sparing: true,
     symbols: STATION_SYMBOLS_ON_TRIANGLES,
     piece: 'half cube',
     pieceCells: 'Cells to a half cube',
